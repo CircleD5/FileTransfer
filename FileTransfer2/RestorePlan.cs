@@ -92,11 +92,11 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// 入力されたパス（前後の " や相対パスも可）を絶対パスにする。エンジンと同じ解釈にそろえる。
+        /// 入力されたパスを絶対パスにする。解釈はエンジンと同じもの（FileTransferEngine.ToFullPath）を使う。
         /// </summary>
         private static string ToFullPath(string path, AppConfig config)
         {
-            return Path.GetFullPath(config.GetFullPath(path.Trim().Trim('"')));
+            return FileTransferEngine.ToFullPath(path, config);
         }
     }
 }

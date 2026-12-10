@@ -28,6 +28,7 @@ namespace FileTransfer2
     /// ・コピー・移動・削除（テストデータの入れ替えなど、何度でも上書きする操作）
     /// ・配置・退避・復元（リリース用。退避を残し、何度実行しても結果が同じになる操作）
     /// 失敗したらその場で例外を投げる。続けるか止めるかは呼び出し側が決める。
+    /// 1度に1行だけを実行する前提（行ごとの状態をフィールドに持つため。画面側で同時に実行しないようにしている）。
     /// </summary>
     public class FileTransferEngine
     {
@@ -36,9 +37,10 @@ namespace FileTransfer2
         private readonly Messages _msg;
         private readonly IFileSystem _fs; // テストでは偽物のファイルシステムに差し替える
 
-        // 今実行している行の番号と、その行で避けた「触らない場所」（ログを場所ごとに1回だけ出すため）。ProcessRow の最初で元に戻す
-        private int _lineNo;
-        private readonly HashSet<string> _avoided = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // 今実行している行の状態。ProcessRow の最初で決め直す
+        private int _lineNo;          // 行番号（ログの「n行目」に使う）
+        private DateTime _rowTime;    // 行を始めた時刻（日付付与に使う。1行の中で日時がずれないように、1回だけ取る）
+        private readonly HashSet<string> _avoided = new HashSet<string>(StringComparer.OrdinalIgnoreCase); // 避けた場所（ログを場所ごとに1回だけ出すため）
 
         /// <summary>
         /// ログの出力先・設定・ファイルシステムを受け取る。
@@ -60,8 +62,8 @@ namespace FileTransfer2
         /// <summary>
         /// 1行分の処理を実行する。転送元・転送先を絶対パスにし、転送元があるかを確かめてから、
         /// 処理種別ごとの処理に振り分ける。失敗したら例外を投げる（TransferException の文言は、そのまま画面に出せる）。
-        /// 触らない場所（forbidden_paths.txt）は、どの処理でもエラーにせず避ける。転送元・転送先そのものが
-        /// 触らない場所なら、何もせずに終わる（ログには出る）。
+        /// 触らない場所（forbidden_paths.txt）とリンクのフォルダは、どの処理でもエラーにせず避ける。
+        /// 転送元・転送先そのものが触らない場所なら、何もせずに終わる（ログには出る）。
         /// </summary>
         /// <returns>
         /// 何か変えたら true。何もしなかったら false（退避済み・適用済み・復元済みのとき、
@@ -70,6 +72,7 @@ namespace FileTransfer2
         public bool ProcessRow(TransferAction action, string src, string dest, TransferMode mode, bool addDate, int lineNo)
         {
             _lineNo = lineNo;
+            _rowTime = DateTime.Now;
             _avoided.Clear();
 
             string srcPath = ResolvePath(src);
@@ -96,12 +99,12 @@ namespace FileTransfer2
                 case TransferAction.Restore:
                     // リリース用の処理は、フォルダ単位で扱う
                     if (!isFolder) throw new TransferException(_msg.Transfer.SourceMustBeFolder);
-                    if (action == TransferAction.Deploy) return Deploy(srcPath, destPath, lineNo);
-                    if (action == TransferAction.Backup) return Backup(srcPath, destPath, lineNo);
-                    return Restore(srcPath, destPath, lineNo);
+                    if (action == TransferAction.Deploy) return Deploy(srcPath, destPath);
+                    if (action == TransferAction.Backup) return Backup(srcPath, destPath);
+                    return Restore(srcPath, destPath);
                 default:
-                    if (isFolder) TransferFolder(action, srcPath, destPath, mode, addDate, lineNo);
-                    else TransferFile(action, srcPath, destPath, addDate, lineNo);
+                    if (isFolder) TransferFolder(action, srcPath, destPath, mode, addDate);
+                    else TransferFile(action, srcPath, destPath, addDate);
                     return true;
             }
         }
@@ -117,10 +120,13 @@ namespace FileTransfer2
         //   退避先\3f9c2e1b7d04.done           … 配置の適用済みの印
         //   退避先\3f9c2e1b7d04.restored       … 復元済みの印
         //   退避先\3f9c2e1b7d04.rolledback_日時\ … 復元する直前の状態（リリース後に増えたデータを取り出せるように）
+        //   退避先\3f9c2e1b7d04.lock           … 実行中だけある「使用中」の印（同じ退避を同時に触らないため。閉じると消える）
         //
         // 本番に手を付けるのは、必ず退避（復元なら .rolledback）を作り終えてから。
         // どこで止まっても退避はそろっているので、原因を取り除いて再実行すれば、正しい状態にできる。
-        // 触らない場所（forbidden_paths.txt）は、3つとも、退避にも入れず、消しも置きもしない。
+        // 触らない場所（forbidden_paths.txt）とリンクのフォルダは、3つとも、退避にも入れず、消しも置きもしない。
+        //
+        // 状態（退避のフォルダ S・適用済み done・復元済み restored）と操作の関係は docs\design.md の「状態機械」を参照。
 
         /// <summary>
         /// 配置：本番フォルダを退避してから、新版で入れ替える。deploy_keep.txt に書いたものは入れ替えず、その場に残す。
@@ -129,12 +135,12 @@ namespace FileTransfer2
         ///   2. 本番フォルダを退避へコピーする（触らない場所は除く。すでに退避があれば、旧版を守るため退避し直さない）
         ///   3. 消す予定のファイルを開いてみて、使用中や権限がないものがないかを確かめる
         ///   4. 残すもの以外を消して、新版を置く（残すものの場所には置かない）
-        ///   5. 適用済みの印を書く
+        ///   5. 印と履歴を書く（最後に適用済みの印）
         /// 転送元は「…\リリース番号\配置するフォルダ」の形にする（例：Release\v1.2.0\App）。親フォルダ名がリリース番号になる。
         /// 退避は BackupDir\リリース番号 に置く。
         /// 適用済みで何もしなかったら false。
         /// </summary>
-        private bool Deploy(string srcPath, string destPath, int lineNo)
+        private bool Deploy(string srcPath, string destPath)
         {
             string releaseId = ReleaseIdOf(srcPath);
             if (string.IsNullOrEmpty(releaseId))
@@ -147,69 +153,77 @@ namespace FileTransfer2
             if (IsSamePath(srcPath, destPath) || IsInside(srcPath, destPath) || IsInside(destPath, srcPath) || IsInside(backupDir, destPath))
                 throw new TransferException(_msg.Transfer.Conflict);
 
-            // 別のフォルダの退避と名前がぶつかっていないか（ぶつかっていると、印も別のフォルダのものになるので、最初に確かめる）
             _fs.Directory.CreateDirectory(_fs.Path.GetDirectoryName(backupDir));
-            CheckAndRecordSource(backupDir, destPath);
-
-            // 1. 適用済みなら何もしない（2回目以降の実行で、本番やその後のログなどを書き換えないため）
-            if (_fs.File.Exists(doneMark))
+            using (LockSnapshot(backupDir))
             {
-                _logger(Messages.Format(_msg.Transfer.DeployAlreadyDone, lineNo, releaseId, destPath));
-                return false;
-            }
+                // 別のフォルダの退避と名前がぶつかっていないか（ぶつかっていると、印も別のフォルダのものになるので、最初に確かめる）
+                CheckAndRecordSource(backupDir, destPath);
 
-            // 残すもの：deploy_keep.txt のうち、この配置先の中にあるものだけを使う（配置先そのものや、外を指すものは無視）
-            List<string> keeps = _config.DeployKeepPaths.Where(keep => IsInside(keep, destPath)).ToList();
-            foreach (string keep in keeps)
-            {
-                _logger(Messages.Format(_msg.Transfer.DeployKept, lineNo, keep));
-            }
+                // 1. 適用済みなら何もしない（2回目以降の実行で、本番やその後のログなどを書き換えないため）
+                if (_fs.File.Exists(doneMark))
+                {
+                    _logger(Messages.Format(_msg.Transfer.DeployAlreadyDone, _lineNo, releaseId, destPath));
+                    return false;
+                }
 
-            // 配置先の中の各パス（相対パス）を、退避するか・入れ替えるかで分ける
-            Func<string, bool> isBackedUp = relative => !IsAvoided(_fs.Path.Combine(destPath, relative));
-            Func<string, bool> isReplaced = relative =>
-            {
-                string path = _fs.Path.Combine(destPath, relative);
-                return !IsAvoided(path) && !IsUnderAny(path, keeps);
-            };
+                // 残すもの：deploy_keep.txt のうち、この配置先の中にあるものだけを使う（配置先そのものや、外を指すものは無視）
+                List<string> keeps = _config.DeployKeepPaths.Where(keep => IsInside(keep, destPath)).ToList();
+                foreach (string keep in keeps)
+                {
+                    _logger(Messages.Format(_msg.Transfer.DeployKept, _lineNo, keep));
+                }
 
-            // 今の本番（退避される）と新しい版（あとで復元するときに、戻す直前の状態として退避される）の両方を確かめる。
-            // 配置のときに通っても、復元のときに長さで止まると切り戻せなくなるため、ここで止める
-            CheckPathLength(backupDir, isBackedUp, destPath, srcPath);
+                // 配置先の中の各パス（相対パス）を、退避するか・入れ替えるかで分ける
+                Func<string, bool> isBackedUp = relative => !IsAvoided(_fs.Path.Combine(destPath, relative));
+                Func<string, bool> isReplaced = relative =>
+                {
+                    string path = _fs.Path.Combine(destPath, relative);
+                    return !IsAvoided(path) && !IsUnderAny(path, keeps);
+                };
 
-            // 2. 退避（コピー。本番はまだ変えない）
-            if (!_fs.Directory.Exists(backupDir))
-            {
+                // 今の本番（退避される）と新しい版（あとで復元するときに、戻す直前の状態として退避される）の両方を確かめる。
+                // 配置のときに通っても、復元のときに長さで止まると切り戻せなくなるため、ここで止める
+                CheckPathLength(backupDir, isBackedUp, destPath, srcPath);
+
+                // 2. 退避（コピー。本番はまだ変えない）
+                if (!_fs.Directory.Exists(backupDir))
+                {
+                    if (_fs.Directory.Exists(destPath))
+                        CopyFolderSafely(destPath, backupDir + ".tmp", backupDir, isBackedUp);
+                    else
+                        _fs.Directory.CreateDirectory(backupDir); // 初めての配置：退避するものはないが、退避済みの印として空のフォルダを作る
+                    _logger(Messages.Format(_msg.Transfer.DeployBackedUp, _lineNo, backupDir));
+                }
+
+                // 新しい版を置くもの：入れ替えるものと、本番になかった残すもの（初めての配置など）。本番にあるかは、置く前に決めておく
+                List<string> existingKeeps = keeps.Where(keep => _fs.Directory.Exists(keep) || _fs.File.Exists(keep)).ToList();
+                Func<string, bool> isPlaced = relative =>
+                {
+                    string path = _fs.Path.Combine(destPath, relative);
+                    return !IsAvoided(path) && !IsUnderAny(path, existingKeeps);
+                };
+
                 if (_fs.Directory.Exists(destPath))
-                    CopyFolderSafely(destPath, backupDir + ".tmp", backupDir, isBackedUp);
-                else
-                    _fs.Directory.CreateDirectory(backupDir); // 初めての配置：退避するものはないが、退避済みの印として空のフォルダを作る
-                _logger(Messages.Format(_msg.Transfer.DeployBackedUp, lineNo, backupDir));
+                {
+                    // 3. 消す予定のファイルが、使用中や権限がないために消せない、ということがないか（退避はできているので、止まっても本番は無事）
+                    CheckCanModify(destPath, isReplaced);
+                    // 4. 残すもの以外を消す。前回が途中で止まっていた場合も、ここで置きかけのものが消える
+                    DeleteContents(destPath, isReplaced);
+                }
+                CopyFolder(srcPath, destPath, isPlaced);
+
+                // 5. 印と履歴。書く順番に意味がある（どこで落ちても、ありえない状態を作らないため）
+                //   ① 復元済みの印を消す（一度復元した後で配置し直した場合に、もう一度復元できるように）
+                //   ② 配置の履歴を書く（ここで落ちても、履歴が抜けることはない。再実行で同じ行が2回書かれることはある）
+                //   ③ 最後に適用済みの印を書く（これが配置の確定点）
+                //   ③を①より先にすると、その間で落ちたとき「適用済み」と「復元済み」の両方がある状態になり、
+                //   配置も復元も「何もしない」で動かなくなる
+                string record = $"{_rowTime:yyyy/MM/dd HH:mm:ss}\t{releaseId}\t{srcPath}\t{destPath}\t{Environment.UserName}@{Environment.MachineName}";
+                DeleteFileIfExists(backupDir + RestoredMarkSuffix);
+                AppendDeployHistory(record);
+                _fs.File.WriteAllText(doneMark, record);
+                return true;
             }
-
-            // 新しい版を置くもの：入れ替えるものと、本番になかった残すもの（初めての配置など）。本番にあるかは、置く前に決めておく
-            List<string> existingKeeps = keeps.Where(keep => _fs.Directory.Exists(keep) || _fs.File.Exists(keep)).ToList();
-            Func<string, bool> isPlaced = relative =>
-            {
-                string path = _fs.Path.Combine(destPath, relative);
-                return !IsAvoided(path) && !IsUnderAny(path, existingKeeps);
-            };
-
-            if (_fs.Directory.Exists(destPath))
-            {
-                // 3. 消す予定のファイルが、使用中や権限がないために消せない、ということがないか（退避はできているので、止まっても本番は無事）
-                CheckCanModify(destPath, isReplaced);
-                // 4. 残すもの以外を消す。前回が途中で止まっていた場合も、ここで置きかけのものが消える
-                DeleteContents(destPath, isReplaced);
-            }
-            CopyFolder(srcPath, destPath, isPlaced);
-
-            // 5. 適用済みの印（中身は人が見るためのメモ）と、配置の履歴（いつ・何を・どこへ・誰が）
-            string record = $"{DateTime.Now:yyyy/MM/dd HH:mm:ss}\t{releaseId}\t{srcPath}\t{destPath}\t{Environment.UserName}@{Environment.MachineName}";
-            _fs.File.WriteAllText(doneMark, record);
-            DeleteFileIfExists(backupDir + RestoredMarkSuffix); // 一度復元した後で配置し直した場合、もう一度復元できるようにする
-            AppendDeployHistory(record);
-            return true;
         }
 
         /// <summary>
@@ -217,7 +231,7 @@ namespace FileTransfer2
         /// すでに退避があれば何もしない（2回実行しても、最初の退避＝リリース前の状態を上書きしない）。そのときは false。
         /// </summary>
         /// <param name="backupRoot">退避先のフォルダ（例：D:\ReleaseBackup\v1.2.0）</param>
-        private bool Backup(string srcPath, string backupRoot, int lineNo)
+        private bool Backup(string srcPath, string backupRoot)
         {
             // 退避先が退避するフォルダの中にあると、コピーが終わらなくなるため止める
             if (IsSamePath(backupRoot, srcPath) || IsInside(backupRoot, srcPath))
@@ -225,19 +239,22 @@ namespace FileTransfer2
 
             string snapshot = SnapshotPath(backupRoot, srcPath);
             _fs.Directory.CreateDirectory(backupRoot);
-            CheckAndRecordSource(snapshot, srcPath);
-            if (_fs.Directory.Exists(snapshot))
+            using (LockSnapshot(snapshot))
             {
-                _logger(Messages.Format(_msg.Transfer.BackupExists, lineNo, snapshot));
-                return false;
-            }
+                CheckAndRecordSource(snapshot, srcPath);
+                if (_fs.Directory.Exists(snapshot))
+                {
+                    _logger(Messages.Format(_msg.Transfer.BackupExists, _lineNo, snapshot));
+                    return false;
+                }
 
-            // 触らない場所は、退避にも入れない
-            Func<string, bool> isBackedUp = relative => !IsAvoided(_fs.Path.Combine(srcPath, relative));
-            CheckPathLength(snapshot, isBackedUp, srcPath);
-            CopyFolderSafely(srcPath, snapshot + ".tmp", snapshot, isBackedUp);
-            _logger(Messages.Format(_msg.Transfer.BackupSaved, lineNo, snapshot));
-            return true;
+                // 触らない場所は、退避にも入れない
+                Func<string, bool> isBackedUp = relative => !IsAvoided(_fs.Path.Combine(srcPath, relative));
+                CheckPathLength(snapshot, isBackedUp, srcPath);
+                CopyFolderSafely(srcPath, snapshot + ".tmp", snapshot, isBackedUp);
+                _logger(Messages.Format(_msg.Transfer.BackupSaved, _lineNo, snapshot));
+                return true;
+            }
         }
 
         /// <summary>
@@ -246,11 +263,11 @@ namespace FileTransfer2
         ///   2. 今の状態を「〇〇.rolledback_日時」にコピーする（リリース後に増えたデータを取り出せるように。本番はまだ変えない）
         ///   3. 消す予定のファイルを開いてみて、使用中や権限がないものがないかを確かめる
         ///   4. 今の中身を消して、退避の中身をコピーして戻す（退避そのものは残るので、何度でも戻せる）
-        ///   5. 配置の適用済みの印を消し、復元済みの印を書く
+        ///   5. 配置の適用済みの印を消し、最後に復元済みの印を書く（これが復元の確定点）
         /// 復元済みで何もしなかったら false。
         /// </summary>
         /// <param name="backupRoot">退避先のフォルダ（退避の転送先、または配置なら BackupDir\リリース番号）</param>
-        private bool Restore(string backupRoot, string targetPath, int lineNo)
+        private bool Restore(string backupRoot, string targetPath)
         {
             // 戻す先の中に退避先があると、今の状態を退避するときに退避先ごと動いてしまうため止める
             if (IsSamePath(backupRoot, targetPath) || IsInside(backupRoot, targetPath))
@@ -259,44 +276,50 @@ namespace FileTransfer2
             string snapshot = SnapshotPath(backupRoot, targetPath);
             if (!_fs.Directory.Exists(snapshot))
                 throw new TransferException(Messages.Format(_msg.Transfer.RestoreNoBackup, snapshot));
-            CheckAndRecordSource(snapshot, targetPath);
 
-            string restoredMark = snapshot + RestoredMarkSuffix;
-            if (_fs.File.Exists(restoredMark))
+            using (LockSnapshot(snapshot))
             {
-                _logger(Messages.Format(_msg.Transfer.RestoreAlreadyDone, lineNo, targetPath));
-                return false;
+                CheckAndRecordSource(snapshot, targetPath);
+
+                string restoredMark = snapshot + RestoredMarkSuffix;
+                if (_fs.File.Exists(restoredMark))
+                {
+                    _logger(Messages.Format(_msg.Transfer.RestoreAlreadyDone, _lineNo, targetPath));
+                    return false;
+                }
+
+                // 触らない場所は、戻す直前の状態の退避にも入れず、消しも戻しもしない（今の forbidden_paths.txt で決める）
+                Func<string, bool> isHandled = relative => !IsAvoided(_fs.Path.Combine(targetPath, relative));
+
+                // 今の戻す先（リリース後に深いフォルダが増えていることがある）を、戻す直前の状態として退避できるか
+                CheckPathLength(snapshot, isHandled, targetPath);
+
+                if (_fs.Directory.Exists(targetPath))
+                {
+                    // 2. 〇〇.rolledback_日時（同じ秒に2回復元しても名前がぶつからないよう、必要なら連番を付ける）
+                    string rolledBack = AppendDateToFolderName(snapshot + ".rolledback");
+                    CopyFolderSafely(targetPath, snapshot + ".rolledback.tmp", rolledBack, isHandled);
+                    _logger(Messages.Format(_msg.Transfer.RestoreRolledBack, _lineNo, rolledBack));
+
+                    // 3. 消せないファイルがないか（.rolledback はできているので、止まっても本番は無事）
+                    CheckCanModify(targetPath, isHandled);
+                    // 4. 今の中身を消す
+                    DeleteContents(targetPath, isHandled);
+                }
+                CopyFolder(snapshot, targetPath, isHandled);
+
+                // 5. 適用済みの印を消してから、復元済みの印を書く（逆にすると、間で落ちたとき両方ある状態になる）
+                DeleteFileIfExists(snapshot + DoneMarkSuffix);
+                _fs.File.WriteAllText(restoredMark, $"{_rowTime:yyyy/MM/dd HH:mm:ss}\t{snapshot}\t{targetPath}\t{Environment.UserName}@{Environment.MachineName}");
+                _logger(Messages.Format(_msg.Transfer.RestoreDone, _lineNo, targetPath));
+                return true;
             }
-
-            // 触らない場所は、戻す直前の状態の退避にも入れず、消しも戻しもしない（今の forbidden_paths.txt で決める）
-            Func<string, bool> isHandled = relative => !IsAvoided(_fs.Path.Combine(targetPath, relative));
-
-            // 今の戻す先（リリース後に深いフォルダが増えていることがある）を、戻す直前の状態として退避できるか
-            CheckPathLength(snapshot, isHandled, targetPath);
-
-            if (_fs.Directory.Exists(targetPath))
-            {
-                // 2. 〇〇.rolledback_日時（同じ秒に2回復元しても名前がぶつからないよう、必要なら連番を付ける）
-                string rolledBack = AppendDateToFolderName(snapshot + ".rolledback");
-                CopyFolderSafely(targetPath, snapshot + ".rolledback.tmp", rolledBack, isHandled);
-                _logger(Messages.Format(_msg.Transfer.RestoreRolledBack, lineNo, rolledBack));
-
-                // 3. 消せないファイルがないか（.rolledback はできているので、止まっても本番は無事）
-                CheckCanModify(targetPath, isHandled);
-                // 4. 今の中身を消す
-                DeleteContents(targetPath, isHandled);
-            }
-            CopyFolder(snapshot, targetPath, isHandled);
-
-            DeleteFileIfExists(snapshot + DoneMarkSuffix); // 配置し直せるように、適用済みの印を消す
-            _fs.File.WriteAllText(restoredMark, $"{DateTime.Now:yyyy/MM/dd HH:mm:ss}\t{snapshot}\t{targetPath}\t{Environment.UserName}@{Environment.MachineName}");
-            _logger(Messages.Format(_msg.Transfer.RestoreDone, lineNo, targetPath));
-            return true;
         }
 
         private const string DoneMarkSuffix = ".done";
         private const string RestoredMarkSuffix = ".restored";
         private const string SourcePathSuffix = ".path";
+        private const string LockSuffix = ".lock";
 
         // Windows のパスの長さの上限（長いパスを有効にしていない、ふつうの設定の場合）
         private const int MaxFilePathLength = 259;   // ファイル
@@ -320,7 +343,7 @@ namespace FileTransfer2
         /// </summary>
         public static string DeployBackupRoot(AppConfig config, string releaseId)
         {
-            return Path.Combine(Path.GetFullPath(config.GetFullPath(config.BackupDir)), releaseId);
+            return Path.Combine(ToFullPath(config.BackupDir, config), releaseId);
         }
 
         /// <summary>
@@ -342,6 +365,24 @@ namespace FileTransfer2
             {
                 byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(normalized));
                 return BitConverter.ToString(hash).Replace("-", "").Substring(0, 12).ToLowerInvariant();
+            }
+        }
+
+        /// <summary>
+        /// 同じ退避を、2つの実行（2台の PC から同じ共有フォルダへ、アプリを2つ起動、など）が同時に触らないように、
+        /// 実行している間だけ「〇〇.lock」を、ほかから開けない形で開いておく。ほかの実行が開いていれば止める。
+        /// 閉じると消える（DeleteOnClose）。アプリが落ちても Windows が閉じるので、「使用中」のまま残ることはない。
+        /// </summary>
+        private IDisposable LockSnapshot(string snapshot)
+        {
+            string lockFile = snapshot + LockSuffix;
+            try
+            {
+                return _fs.FileStream.New(lockFile, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            }
+            catch (IOException)
+            {
+                throw new TransferException(Messages.Format(_msg.Transfer.SnapshotInUse, snapshot));
             }
         }
 
@@ -369,7 +410,7 @@ namespace FileTransfer2
         /// 上限を超えるものがあれば、いちばん長いパスと、何文字超えるかを書いて止める。
         /// </summary>
         /// <param name="snapshot">退避のフォルダ（退避先\ハッシュ）</param>
-        /// <param name="include">退避されるものか（相対パスを受け取る）。「退避しない」ものは計算に入れない</param>
+        /// <param name="include">退避されるものか（相対パスを受け取る）。触らない場所は計算に入れない</param>
         /// <param name="folders">退避されるフォルダ（ないものは飛ばす。初めての配置など）</param>
         private void CheckPathLength(string snapshot, Func<string, bool> include, params string[] folders)
         {
@@ -380,12 +421,13 @@ namespace FileTransfer2
             foreach (string folder in folders)
             {
                 if (!_fs.Directory.Exists(folder)) continue;
-                foreach (string dir in _fs.Directory.GetDirectories(folder, "*", SearchOption.AllDirectories))
+                FolderTree tree = Walk(folder);
+                foreach (string dir in tree.Dirs)
                 {
                     string relative = GetRelativePath(folder, dir);
                     if (include(relative)) planned.Add((longestRoot + "\\" + relative, MaxFolderPathLength));
                 }
-                foreach (string file in _fs.Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+                foreach (string file in tree.Files)
                 {
                     string relative = GetRelativePath(folder, file);
                     if (include(relative)) planned.Add((longestRoot + "\\" + relative, MaxFilePathLength));
@@ -410,80 +452,20 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// path が触らない場所（forbidden_paths.txt に書いた場所か、その中）なら true。どの処理でも、true のものには触らない。
-        /// 今の行で初めて当たった触らない場所は、ログに1行出す（ファイルごとに出すと、ログがとても長くなるため）。
-        /// </summary>
-        private bool IsAvoided(string path)
-        {
-            foreach (string forbidden in _config.ForbiddenPaths)
-            {
-                if (IsSamePath(path, forbidden) || IsInside(path, forbidden))
-                {
-                    if (_avoided.Add(forbidden)) _logger(Messages.Format(_msg.Transfer.Avoided, _lineNo, forbidden));
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /// <summary>
-        /// path が folders のどれかか、その中にあれば true。
-        /// </summary>
-        private static bool IsUnderAny(string path, IEnumerable<string> folders)
-        {
-            return folders.Any(folder => IsSamePath(path, folder) || IsInside(path, folder));
-        }
-
-        /// <summary>
         /// from の中身（include が true のもの）を、いったん tempDir にコピーし、最後までコピーできてから to という名前に変える。
         /// 途中で止まっても正式な名前のフォルダはできていないので、再実行したときに「退避済み」と誤解することがない。
         /// 再実行したときに前回の tempDir が残っていれば、消してからコピーし直す。
         /// </summary>
         private void CopyFolderSafely(string from, string tempDir, string to, Func<string, bool> include)
         {
-            if (_fs.Directory.Exists(tempDir)) DeleteFolderTree(tempDir); // 前回のコピーが途中で止まっていた
+            if (_fs.Directory.Exists(tempDir))
+            {
+                // 前回のコピーが途中で止まっていた（中身はこのアプリが作ったものなので、全部消してよい）
+                DeleteContents(tempDir, relative => true);
+                _fs.Directory.Delete(tempDir);
+            }
             CopyFolder(from, tempDir, include);
-            _fs.Directory.Move(tempDir, to); // 同じフォルダの中なので名前の変更だけで済む
-        }
-
-        /// <summary>
-        /// from の中身のうち、include が true のもの（相対パスで判断する）を、to へコピーする（同じ名前のファイルは上書き）。
-        /// </summary>
-        private void CopyFolder(string from, string to, Func<string, bool> include)
-        {
-            _fs.Directory.CreateDirectory(to);
-            foreach (string dir in _fs.Directory.GetDirectories(from, "*", SearchOption.AllDirectories))
-            {
-                string relative = GetRelativePath(from, dir);
-                if (include(relative)) _fs.Directory.CreateDirectory(_fs.Path.Combine(to, relative));
-            }
-            foreach (string file in _fs.Directory.GetFiles(from, "*", SearchOption.AllDirectories))
-            {
-                string relative = GetRelativePath(from, file);
-                if (!include(relative)) continue;
-                string destFile = _fs.Path.Combine(to, relative);
-                // 含めないフォルダの中に、含めるものがある場合（近い項目の種類が違う）に備えて、親フォルダを作っておく
-                _fs.Directory.CreateDirectory(_fs.Path.GetDirectoryName(destFile));
-                _fs.File.Copy(file, destFile, true);
-            }
-        }
-
-        /// <summary>
-        /// folder の中身のうち、remove が true のもの（相対パスで判断する）を消す。folder 自体は残す。
-        /// フォルダは、中が空になったものだけを消す（残すものが入っているフォルダは消さない）。
-        /// </summary>
-        private void DeleteContents(string folder, Func<string, bool> remove)
-        {
-            foreach (string file in _fs.Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
-            {
-                if (remove(GetRelativePath(folder, file))) ForceDeleteFile(file);
-            }
-            // 深いフォルダから順に消す（親より先に子を空にするため）
-            foreach (string dir in _fs.Directory.GetDirectories(folder, "*", SearchOption.AllDirectories).OrderByDescending(dir => dir.Length))
-            {
-                bool isEmpty = !_fs.Directory.EnumerateFileSystemEntries(dir).Any();
-                if (isEmpty && remove(GetRelativePath(folder, dir))) _fs.Directory.Delete(dir);
-            }
+            _fs.Directory.Move(tempDir, to); // 同じフォルダの中なので名前の変更だけで済む（一瞬で終わり、途中の状態がない）
         }
 
         /// <summary>
@@ -493,7 +475,7 @@ namespace FileTransfer2
         /// </summary>
         private void CheckCanModify(string folder, Func<string, bool> remove)
         {
-            foreach (string file in _fs.Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+            foreach (string file in Walk(folder).Files)
             {
                 if (!remove(GetRelativePath(folder, file))) continue;
 
@@ -521,12 +503,129 @@ namespace FileTransfer2
 
         #endregion
 
+        #region フォルダをたどる・コピーする・消す（全処理で共通）
+
+        /// <summary>
+        /// フォルダの下にあるフォルダとファイルの一覧（どちらもフルパス）。
+        /// </summary>
+        private class FolderTree
+        {
+            /// <summary>下の階層まで含めたフォルダ</summary>
+            public List<string> Dirs { get; } = new List<string>();
+            /// <summary>下の階層まで含めたファイル</summary>
+            public List<string> Files { get; } = new List<string>();
+        }
+
+        /// <summary>
+        /// folder の下にあるフォルダとファイルを、下の階層まで集める。フォルダをたどる処理は、すべてここを通す。
+        /// リンクのフォルダ（ジャンクション・シンボリックリンク）の中には入らない。触らない場所と同じく避けて、ログに出す。
+        /// （.NET Framework の GetFiles(AllDirectories) はリンクの先までたどるので、使うと、対象の外のファイルを
+        ///   消したりコピーしたりしてしまう。リンクが輪になっていると、終わらなくなる）
+        /// </summary>
+        private FolderTree Walk(string folder)
+        {
+            var tree = new FolderTree();
+            var pending = new Stack<string>();
+            pending.Push(folder);
+            while (pending.Count > 0)
+            {
+                string current = pending.Pop();
+                foreach (string dir in _fs.Directory.GetDirectories(current))
+                {
+                    if (IsLink(dir))
+                    {
+                        if (_avoided.Add(dir)) _logger(Messages.Format(_msg.Transfer.LinkAvoided, _lineNo, dir));
+                        continue;
+                    }
+                    tree.Dirs.Add(dir);
+                    pending.Push(dir);
+                }
+                tree.Files.AddRange(_fs.Directory.GetFiles(current));
+            }
+            return tree;
+        }
+
+        /// <summary>
+        /// フォルダが、リンク（ジャンクション・シンボリックリンクなど、別の場所を指すもの）か。
+        /// </summary>
+        private bool IsLink(string dir)
+        {
+            return (_fs.File.GetAttributes(dir) & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint;
+        }
+
+        /// <summary>
+        /// from の中身のうち、include が true のもの（相対パスで判断する）を、to へコピーする（同じ名前のファイルは上書き）。
+        /// </summary>
+        private void CopyFolder(string from, string to, Func<string, bool> include)
+        {
+            _fs.Directory.CreateDirectory(to);
+            FolderTree tree = Walk(from);
+            foreach (string dir in tree.Dirs)
+            {
+                string relative = GetRelativePath(from, dir);
+                if (include(relative)) _fs.Directory.CreateDirectory(_fs.Path.Combine(to, relative));
+            }
+            foreach (string file in tree.Files)
+            {
+                string relative = GetRelativePath(from, file);
+                if (!include(relative)) continue;
+                string destFile = _fs.Path.Combine(to, relative);
+                // 含めないフォルダの中に、含めるものがある場合に備えて、親フォルダを作っておく
+                _fs.Directory.CreateDirectory(_fs.Path.GetDirectoryName(destFile));
+                _fs.File.Copy(file, destFile, true);
+            }
+        }
+
+        /// <summary>
+        /// folder の中身のうち、remove が true のもの（相対パスで判断する）を消す。folder 自体は残す。
+        /// フォルダは、中が空になったものだけを消す（残すものや触らない場所が入っているフォルダは消さない）。
+        /// </summary>
+        private void DeleteContents(string folder, Func<string, bool> remove)
+        {
+            FolderTree tree = Walk(folder);
+            foreach (string file in tree.Files)
+            {
+                if (remove(GetRelativePath(folder, file))) ForceDeleteFile(file);
+            }
+            // 深いフォルダから順に消す（親より先に子を空にするため）
+            foreach (string dir in tree.Dirs.OrderByDescending(dir => dir.Length))
+            {
+                bool isEmpty = !_fs.Directory.EnumerateFileSystemEntries(dir).Any();
+                if (isEmpty && remove(GetRelativePath(folder, dir))) _fs.Directory.Delete(dir);
+            }
+        }
+
+        /// <summary>
+        /// folder の中の空のフォルダを深い順に消し、最後に folder 自体も空なら消す。触らない場所は消さない。
+        /// </summary>
+        private void DeleteEmptyFolders(string folder)
+        {
+            foreach (string dir in Walk(folder).Dirs.OrderByDescending(dir => dir.Length))
+            {
+                if (!IsAvoided(dir) && !_fs.Directory.EnumerateFileSystemEntries(dir).Any()) _fs.Directory.Delete(dir);
+            }
+            if (!_fs.Directory.EnumerateFileSystemEntries(folder).Any()) _fs.Directory.Delete(folder);
+        }
+
+        /// <summary>
+        /// ファイルを消す。読み取り専用なら、その属性を外してから消す。
+        /// </summary>
+        private void ForceDeleteFile(string filePath)
+        {
+            var attrs = _fs.File.GetAttributes(filePath);
+            if ((attrs & FileAttributes.ReadOnly) == FileAttributes.ReadOnly)
+                _fs.File.SetAttributes(filePath, attrs & ~FileAttributes.ReadOnly);
+            _fs.File.Delete(filePath);
+        }
+
+        #endregion
+
         #region コピー・移動
 
         /// <summary>
         /// ファイル1つをコピー・移動する。転送先の書き方（フォルダか、ファイル名か）の解釈は DetermineDestFilePath で決める。
         /// </summary>
-        private void TransferFile(TransferAction action, string srcPath, string destPath, bool addDate, int lineNo)
+        private void TransferFile(TransferAction action, string srcPath, string destPath, bool addDate)
         {
             string destFile = DetermineDestFilePath(srcPath, destPath, addDate);
 
@@ -536,7 +635,7 @@ namespace FileTransfer2
             if (IsAvoided(destFile)) return;
 
             if (_fs.File.Exists(destFile))
-                _logger(Messages.Format(_msg.Transfer.Overwrite, lineNo, _fs.Path.GetFileName(destFile)));
+                _logger(Messages.Format(_msg.Transfer.Overwrite, _lineNo, _fs.Path.GetFileName(destFile)));
 
             CopyOrMoveFile(action, srcPath, destFile);
         }
@@ -546,7 +645,7 @@ namespace FileTransfer2
         /// 「フォルダごと転送」なら転送先の中にフォルダを作り、「親フォルダを含めずに転送」なら中身だけを転送先に入れる。
         /// 移動のときは、最後に空になった転送元のフォルダを消す。
         /// </summary>
-        private void TransferFolder(TransferAction action, string srcPath, string destPath, TransferMode mode, bool addDate, int lineNo)
+        private void TransferFolder(TransferAction action, string srcPath, string destPath, TransferMode mode, bool addDate)
         {
             string targetDir;
             if (mode == TransferMode.ExtractContents)
@@ -559,7 +658,7 @@ namespace FileTransfer2
                 if (addDate)
                 {
                     targetDir = AppendDateToFolderName(targetDir);
-                    _logger(Messages.Format(_msg.Transfer.FolderDate, lineNo, _fs.Path.GetFileName(targetDir)));
+                    _logger(Messages.Format(_msg.Transfer.FolderDate, _lineNo, _fs.Path.GetFileName(targetDir)));
                 }
             }
 
@@ -572,7 +671,8 @@ namespace FileTransfer2
             bool addDateToFiles = mode == TransferMode.ExtractContents && addDate;
 
             _fs.Directory.CreateDirectory(targetDir);
-            foreach (string dir in _fs.Directory.GetDirectories(srcPath, "*", SearchOption.AllDirectories))
+            FolderTree tree = Walk(srcPath);
+            foreach (string dir in tree.Dirs)
             {
                 string targetSubDir = _fs.Path.Combine(targetDir, GetRelativePath(srcPath, dir));
                 // 触らない場所は、転送元・転送先のどちらにあっても飛ばす
@@ -580,7 +680,7 @@ namespace FileTransfer2
                 _fs.Directory.CreateDirectory(targetSubDir);
             }
 
-            foreach (string file in _fs.Directory.GetFiles(srcPath, "*", SearchOption.AllDirectories))
+            foreach (string file in tree.Files)
             {
                 string targetFile = _fs.Path.Combine(targetDir, GetRelativePath(srcPath, file));
                 if (IsAvoided(file) || IsAvoided(targetFile)) continue;
@@ -588,7 +688,7 @@ namespace FileTransfer2
                 if (addDateToFiles)
                     targetFile = AppendDateToFileName(targetFile);
                 else if (_fs.File.Exists(targetFile))
-                    _logger(Messages.Format(_msg.Transfer.Overwrite, lineNo, _fs.Path.GetFileName(targetFile)));
+                    _logger(Messages.Format(_msg.Transfer.Overwrite, _lineNo, _fs.Path.GetFileName(targetFile)));
 
                 // 触らない場所の中のフォルダを飛ばしたときに備えて、親フォルダを作っておく
                 _fs.Directory.CreateDirectory(_fs.Path.GetDirectoryName(targetFile));
@@ -596,20 +696,8 @@ namespace FileTransfer2
             }
 
             // 移動の場合、空になった転送元のフォルダを消す。
-            // 触らない場所のために残ったファイルがあれば、そのフォルダ（と転送元のフォルダ）は残る
+            // 触らない場所やリンクのために残ったものがあれば、そのフォルダ（と転送元のフォルダ）は残る
             if (action == TransferAction.Move) DeleteEmptyFolders(srcPath);
-        }
-
-        /// <summary>
-        /// folder の中の空のフォルダを深い順に消し、最後に folder 自体も空なら消す。触らない場所は消さない。
-        /// </summary>
-        private void DeleteEmptyFolders(string folder)
-        {
-            foreach (string dir in _fs.Directory.GetDirectories(folder, "*", SearchOption.AllDirectories).OrderByDescending(dir => dir.Length))
-            {
-                if (!IsAvoided(dir) && !_fs.Directory.EnumerateFileSystemEntries(dir).Any()) _fs.Directory.Delete(dir);
-            }
-            if (!_fs.Directory.EnumerateFileSystemEntries(folder).Any()) _fs.Directory.Delete(folder);
         }
 
         /// <summary>
@@ -659,7 +747,7 @@ namespace FileTransfer2
 
         /// <summary>
         /// フォルダを、モード（丸ごと削除・親フォルダのみ残す・ファイルのみ削除）に合わせて消す。
-        /// 触らない場所は残す（その場所が入っているフォルダも、空にならないので残る）。
+        /// 触らない場所とリンクのフォルダは残す（それが入っているフォルダも、空にならないので残る）。
         /// </summary>
         private void DeleteFolder(string folderPath, TransferMode mode)
         {
@@ -674,7 +762,7 @@ namespace FileTransfer2
                     DeleteContents(folderPath, isDeleted);
                     break;
                 case TransferMode.DeleteFilesOnly:
-                    foreach (string file in _fs.Directory.GetFiles(folderPath, "*", SearchOption.AllDirectories))
+                    foreach (string file in Walk(folderPath).Files)
                     {
                         if (isDeleted(GetRelativePath(folderPath, file))) ForceDeleteFile(file);
                     }
@@ -684,65 +772,52 @@ namespace FileTransfer2
             }
         }
 
-        /// <summary>
-        /// フォルダを中身ごと消す（読み取り専用のファイルも消す）。
-        /// </summary>
-        private void DeleteFolderTree(string folderPath)
-        {
-            DeleteAllFiles(folderPath);
-            DeleteSubFolders(folderPath);
-            _fs.Directory.Delete(folderPath);
-        }
-
-        /// <summary>
-        /// フォルダの中のファイルを、下の階層まで全部消す（フォルダは残す）。
-        /// </summary>
-        private void DeleteAllFiles(string folderPath)
-        {
-            foreach (string file in _fs.Directory.GetFiles(folderPath, "*", SearchOption.AllDirectories))
-            {
-                ForceDeleteFile(file);
-            }
-        }
-
-        /// <summary>
-        /// 配下のフォルダを深い順に消す。空のフォルダしか消さないので、ファイルが残っていれば例外になる。
-        /// </summary>
-        private void DeleteSubFolders(string folderPath)
-        {
-            var subFolders = _fs.Directory.GetDirectories(folderPath, "*", SearchOption.AllDirectories)
-                                          .OrderByDescending(dir => dir.Length);
-            foreach (string dir in subFolders)
-            {
-                _fs.Directory.Delete(dir);
-            }
-        }
-
-        /// <summary>
-        /// ファイルを消す。読み取り専用なら、その属性を外してから消す。
-        /// </summary>
-        private void ForceDeleteFile(string filePath)
-        {
-            var attrs = _fs.File.GetAttributes(filePath);
-            if ((attrs & FileAttributes.ReadOnly) == FileAttributes.ReadOnly)
-                _fs.File.SetAttributes(filePath, attrs & ~FileAttributes.ReadOnly);
-            _fs.File.Delete(filePath);
-        }
-
         #endregion
 
         #region パスの扱い
 
         /// <summary>
-        /// 入力されたパスを絶対パスにする。前後の " は取り除き、相対パスはアプリのフォルダ基準で解釈する。
+        /// 入力されたパス（前後の " や相対パスも可）を、絶対パスにそろえる。相対パスはアプリ（exe）のフォルダ基準。
+        /// パスの解釈は、ここ1か所で決める（復元用の計画を作るときも同じ解釈にするため）。
+        /// </summary>
+        public static string ToFullPath(string path, AppConfig config)
+        {
+            return Path.GetFullPath(config.GetFullPath(path.Trim().Trim('"')));
+        }
+
+        /// <summary>
+        /// 入力されたパスを絶対パスにする。空なら止める。
         /// </summary>
         private string ResolvePath(string path)
         {
-            if (path == null) path = "";
-            string trimmed = path.Trim().Trim('"');
-            if (trimmed.Length == 0)
+            if (path == null || path.Trim().Trim('"').Length == 0)
                 throw new TransferException(_msg.Transfer.PathEmpty);
-            return _fs.Path.GetFullPath(_config.GetFullPath(trimmed));
+            return ToFullPath(path, _config);
+        }
+
+        /// <summary>
+        /// path が触らない場所（forbidden_paths.txt に書いた場所か、その中）なら true。どの処理でも、true のものには触らない。
+        /// 今の行で初めて当たった触らない場所は、ログに1行出す（ファイルごとに出すと、ログがとても長くなるため）。
+        /// </summary>
+        private bool IsAvoided(string path)
+        {
+            foreach (string forbidden in _config.ForbiddenPaths)
+            {
+                if (IsSamePath(path, forbidden) || IsInside(path, forbidden))
+                {
+                    if (_avoided.Add(forbidden)) _logger(Messages.Format(_msg.Transfer.Avoided, _lineNo, forbidden));
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// path が folders のどれかか、その中にあれば true。
+        /// </summary>
+        private static bool IsUnderAny(string path, IEnumerable<string> folders)
+        {
+            return folders.Any(folder => IsSamePath(path, folder) || IsInside(path, folder));
         }
 
         /// <summary>
@@ -770,7 +845,7 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// ファイル名の後ろに日時を付けたパスを返す（例：a.txt → a_20261011153000.txt）。
+        /// ファイル名の後ろに、行を始めた日時を付けたパスを返す（例：a.txt → a_20261011153000.txt）。
         /// 同じ名前がすでにあれば _1、_2 … と連番を付ける。
         /// </summary>
         private string AppendDateToFileName(string filePath)
@@ -779,7 +854,7 @@ namespace FileTransfer2
             if (dir == null) dir = ""; // ドライブ直下などで親フォルダがないとき
             string name = _fs.Path.GetFileNameWithoutExtension(filePath);
             string ext = _fs.Path.GetExtension(filePath);
-            string dateStr = DateTime.Now.ToString("yyyyMMddHHmmss");
+            string dateStr = _rowTime.ToString("yyyyMMddHHmmss");
             string newPath = _fs.Path.Combine(dir, $"{name}_{dateStr}{ext}");
             int counter = 1;
             while (_fs.File.Exists(newPath))
@@ -791,7 +866,7 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// フォルダ名の後ろに日時を付けたパスを返す（例：Data → Data_20261011153000）。
+        /// フォルダ名の後ろに、行を始めた日時を付けたパスを返す（例：Data → Data_20261011153000）。
         /// 同じ名前がすでにあれば _1、_2 … と連番を付ける。
         /// </summary>
         private string AppendDateToFolderName(string dirPath)
@@ -799,7 +874,7 @@ namespace FileTransfer2
             string parent = _fs.Path.GetDirectoryName(dirPath);
             if (parent == null) parent = ""; // ドライブ直下などで親フォルダがないとき
             string name = _fs.Path.GetFileName(dirPath);
-            string dateStr = DateTime.Now.ToString("yyyyMMddHHmmss");
+            string dateStr = _rowTime.ToString("yyyyMMddHHmmss");
             string newPath = _fs.Path.Combine(parent, $"{name}_{dateStr}");
             int counter = 1;
             while (_fs.Directory.Exists(newPath))

@@ -162,6 +162,8 @@ namespace FileTransfer2
         public string SamePath { get; set; }
         public string Conflict { get; set; }
         public string Avoided { get; set; }
+        public string LinkAvoided { get; set; }
+        public string SnapshotInUse { get; set; }
         public string SourceMustBeFolder { get; set; }
         public string DeployNoReleaseId { get; set; }
         public string DeployAlreadyDone { get; set; }
