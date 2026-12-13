@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.IO.Abstractions.TestingHelpers;
 using System.Linq;
 using Xunit;
@@ -10,7 +11,7 @@ namespace UT
     /// <summary>
     /// 触らない場所（forbidden_paths.txt）のテスト（コピー・移動・削除）。
     /// 書いた場所とその中は、どの処理でもエラーにせず避けること、避けたことがログに場所ごとに1行出ることを確かめる。
-    /// 配置・退避・復元での扱いは DeployTests / BackupRestoreTests で確かめる。
+    /// 配置・バックアップ・取り消しでの扱いは DeployTests / BackupRestoreTests で確かめる。
     /// </summary>
     public class AvoidTests : IDisposable
     {
@@ -130,5 +131,46 @@ namespace UT
 
             Assert.False(_fs.Directory.Exists(@"D:\Temp"));
         }
+
+        #region リンク（ジャンクション・シンボリックリンク）
+
+        // MockFileSystem はリンクの先をたどらないので、ここでは「リンクの印（ReparsePoint）が付いたフォルダの中に入らない」ことを確かめる。
+        // 本物のジャンクションで、リンク先のファイルが消えないことは RealFileSystemTests で確かめる。
+
+        /// <summary>
+        /// path のフォルダを作り、リンクの印を付ける。中に置いたファイルは「リンク先のファイル」のつもり。
+        /// </summary>
+        private void AddLink(string path, string fileInside)
+        {
+            _fs.AddFile(Path.Combine(path, fileInside), new MockFileData("リンク先のファイル"));
+            _fs.File.SetAttributes(path, FileAttributes.Directory | FileAttributes.ReparsePoint);
+        }
+
+        [Fact]
+        public void 削除_リンクの中には入らず_リンク先のファイルは消えない()
+        {
+            _fs.AddFile(@"D:\Temp\a.txt", new MockFileData("a"));
+            AddLink(@"D:\Temp\link", "outside.txt");
+
+            Run(TransferAction.Delete, @"D:\Temp", "", TransferMode.DeleteAll);
+
+            Assert.False(_fs.File.Exists(@"D:\Temp\a.txt"));
+            Assert.True(_fs.File.Exists(@"D:\Temp\link\outside.txt"));
+            Assert.True(_fs.Directory.Exists(@"D:\Temp")); // リンクが残るので、フォルダも残る
+            Assert.Contains(Messages.Format(_config.Msg.Transfer.LinkAvoided, 1, @"D:\Temp\link"), _logs);
+        }
+
+        [Fact]
+        public void コピー_リンクの中はコピーしない()
+        {
+            AddLink(@"C:\Src\link", "outside.txt");
+
+            Run(TransferAction.Copy, @"C:\Src", @"D:\Copy\", TransferMode.ExtractContents);
+
+            Assert.True(_fs.File.Exists(@"D:\Copy\a.txt"));
+            Assert.False(_fs.Directory.Exists(@"D:\Copy\link"));
+        }
+
+        #endregion
     }
 }

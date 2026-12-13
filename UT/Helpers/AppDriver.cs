@@ -23,6 +23,7 @@ namespace UT
     /// ・設定ファイル・プロファイル・自動処理・ログのフォルダは一時フォルダに作る（本番のフォルダを汚さない）
     /// ・列は見出しの文言で探し、文言は messages.json から取る（列の追加や文言の変更でテストが壊れない）
     /// ・待ち合わせは「条件がそろうまで待つ」で行い、決め打ちの Sleep はしない
+    /// ・一覧・プロファイル・実行ボタンは、タブごとに同じ名前の部品がある。UseTab で選んだタブの部品を操作する（最初は「ファイル操作」）
     /// </summary>
     public class AppDriver : IDisposable
     {
@@ -34,6 +35,8 @@ namespace UT
         private readonly UIA3Automation _automation;
         private readonly Application _app;
         private readonly Window _window;
+        private string _editorId = "editorFileOperation"; // 操作するタブの一覧の部品（PlanEditor）の名前
+        private PlanKind _kind = PlanKind.FileOperation;   // 操作するタブの種類（リリースのタブは列の名前が違う）
 
         /// <summary>アプリが使っている設定（フォルダの場所や文言）</summary>
         public AppConfig Config { get; }
@@ -75,7 +78,26 @@ namespace UT
         /// </summary>
         public string ScreenLog => GetById("txtLog").Patterns.Value.Pattern.Value.Value;
         /// <summary>「すべて実行」が押せるか（実行中は押せない）</summary>
-        public bool IsExecuteAllEnabled => GetById("btnExecuteAll").IsEnabled;
+        public bool IsExecuteAllEnabled => GetInEditor("btnExecuteAll").IsEnabled;
+
+        /// <summary>
+        /// タブを切り替え、これから操作する一覧をそのタブのものにする。
+        /// </summary>
+        public void UseTab(PlanKind kind)
+        {
+            string tabName = Msg.Ui.TabFileOperation;
+            _editorId = "editorFileOperation";
+            _kind = kind;
+            if (kind == PlanKind.Release)
+            {
+                tabName = Msg.Ui.TabRelease;
+                _editorId = "editorRelease";
+            }
+            var tab = Retry.WhileNull(() => _window.FindFirstDescendant(cf => cf.ByControlType(ControlType.TabItem).And(cf.ByName(tabName))), Timeout).Result;
+            if (tab == null) throw new InvalidOperationException($"タブ「{tabName}」が見つかりません。");
+            tab.Patterns.SelectionItem.Pattern.Select();
+            WaitUntil(() => FindInEditor("dgvTasks") != null, $"タブ「{tabName}」に切り替わりませんでした。");
+        }
 
         /// <summary>
         /// 「すべて実行」を押し、一括処理が終わるまで待つ。
@@ -83,9 +105,9 @@ namespace UT
         public void ExecuteAll()
         {
             int endCount = CountInLog(Msg.Run.RunEnd);
-            Invoke(GetById("btnExecuteAll"));
+            Invoke(GetInEditor("btnExecuteAll"));
             WaitUntil(() => CountInLog(Msg.Run.RunEnd) > endCount, "実行が終わりませんでした。");
-            // 実行が終わった後の片付け（復元用の計画の保存など）まで終わると、ボタンが押せるようになる
+            // 実行が終わった後の片付け（取り消し用の計画の保存など）まで終わると、ボタンが押せるようになる
             WaitUntil(() => IsExecuteAllEnabled, "実行の後の片付けが終わりませんでした。");
         }
 
@@ -93,7 +115,7 @@ namespace UT
         /// 「すべて実行」を押すだけで、終わるのを待たない（実行中の画面や「中止」を確かめるとき）。
         /// 終わるのを待つときは WaitForRunEnd を使う。
         /// </summary>
-        public void StartExecuteAll() => Invoke(GetById("btnExecuteAll"));
+        public void StartExecuteAll() => Invoke(GetInEditor("btnExecuteAll"));
 
         /// <summary>
         /// ログの「実行が終わりました」が count 回になるまで待つ（StartExecuteAll で始めた実行の終わりを待つ）。
@@ -118,7 +140,7 @@ namespace UT
         /// </summary>
         public void SaveAs(string filePath)
         {
-            Invoke(GetById("btnSaveAs"));
+            Invoke(GetInEditor("btnSaveAs"));
             Window dialog = WaitForDialog();
             // ファイル名の入力欄（1001）と「保存」ボタン（1）は Windows 標準ダイアログの決まった ID
             dialog.FindFirstDescendant(cf => cf.ByAutomationId("1001")).Patterns.Value.Pattern.SetValue(filePath);
@@ -135,35 +157,57 @@ namespace UT
             // 選んでもダイアログは出ないので、UI Automation の普通の操作で選んでよい。
             // ただし WinForms のコンボは、ドロップダウンを開いている間しか項目が見えず、
             // FlaUI の ComboBox.Select() では選べないため、「開く → 項目を選ぶ → 閉じる」を自分で行う。
-            var combo = GetById("cmbProfiles");
-            combo.Patterns.ExpandCollapse.Pattern.Expand();
-            var item = Retry.WhileNull(() => combo.FindFirstDescendant(cf => cf.ByControlType(ControlType.ListItem).And(cf.ByName(name))), Timeout).Result;
-            if (item == null) throw new InvalidOperationException($"プロファイル「{name}」が一覧にありません。");
-            item.Patterns.SelectionItem.Pattern.Select();
-            combo.Patterns.ExpandCollapse.Pattern.Collapse();
+            SelectComboItem(GetInEditor("cmbProfiles"), name);
 
             // 確認の帯が出るか、タイトルが選んだプロファイル名に変わるまで待つ
             string expectedTitle = Messages.Format(Msg.Ui.TitleFormat, name, "").TrimEnd();
             WaitUntil(() => IsUnsavedBarVisible || Title.StartsWith(expectedTitle), $"プロファイル「{name}」を読み込めませんでした。");
         }
 
+        /// <summary>
+        /// コンボの項目を選ぶ。WinForms のコンボは、ドロップダウンを開いている間しか項目が見えず、
+        /// FlaUI の ComboBox.Select() では選べないため、「開く → 項目を選ぶ → 閉じる」を自分で行う。
+        /// </summary>
+        private void SelectComboItem(AutomationElement combo, string name)
+        {
+            combo.Patterns.ExpandCollapse.Pattern.Expand();
+            var item = Retry.WhileNull(() => combo.FindFirstDescendant(cf => cf.ByControlType(ControlType.ListItem).And(cf.ByName(name))), Timeout).Result;
+            if (item == null) throw new InvalidOperationException($"「{name}」が一覧にありません。");
+            item.Patterns.SelectionItem.Pattern.Select();
+            combo.Patterns.ExpandCollapse.Pattern.Collapse();
+        }
+
+        /// <summary>
+        /// コンボの項目の名前を全部返す（ドロップダウンを開いて読み、閉じる）。
+        /// </summary>
+        private string[] ComboItems(AutomationElement combo)
+        {
+            combo.Patterns.ExpandCollapse.Pattern.Expand();
+            string[] names = combo.FindAllDescendants(cf => cf.ByControlType(ControlType.ListItem)).Select(item => item.Name).ToArray();
+            combo.Patterns.ExpandCollapse.Pattern.Collapse();
+            return names;
+        }
+
+        /// <summary>今のタブのプロファイルのコンボにある名前（先頭は「未選択」）</summary>
+        public string[] ProfileNames => ComboItems(GetInEditor("cmbProfiles"));
+
         /// <summary>未保存の確認の帯が出ているか（隠れているときは画面の要素として見つからない）</summary>
-        public bool IsUnsavedBarVisible => FindById("lblUnsaved") != null;
+        public bool IsUnsavedBarVisible => FindInEditor("lblUnsaved") != null;
 
         /// <summary>未保存の確認の帯の文言</summary>
-        public string UnsavedBarText => GetById("lblUnsaved").Name;
+        public string UnsavedBarText => GetInEditor("lblUnsaved").Name;
 
         /// <summary>確認の帯の「破棄して読み込む」を押し、帯が消えるまで待つ。</summary>
         public void DiscardAndLoad()
         {
-            Invoke(GetById("btnDiscardAndLoad"));
+            Invoke(GetInEditor("btnDiscardAndLoad"));
             WaitUntil(() => !IsUnsavedBarVisible, "確認の帯が消えませんでした。");
         }
 
         /// <summary>確認の帯の「キャンセル」を押し、帯が消えるまで待つ。</summary>
         public void CancelLoad()
         {
-            Invoke(GetById("btnCancelLoad"));
+            Invoke(GetInEditor("btnCancelLoad"));
             WaitUntil(() => !IsUnsavedBarVisible, "確認の帯が消えませんでした。");
         }
 
@@ -186,7 +230,7 @@ namespace UT
         /// </summary>
         public void Save()
         {
-            Invoke(GetById("btnSave"));
+            Invoke(GetInEditor("btnSave"));
             AnswerDialog(yes: true);
         }
 
@@ -228,13 +272,34 @@ namespace UT
         /// <summary>
         /// 一覧の行数（一番下の新規入力用の行は数えない）。
         /// </summary>
-        public int RowCount => GetGridRows().Length - 2; // 見出しの行と新規入力用の行を除く
+        public int RowCount => GetGridRows(GetGrid()).Length - 2; // 見出しの行と新規入力用の行を除く
+
+        /// <summary>今のタブの一覧に、この見出しの列が出ているか（隠した列は画面の要素として見つからない）</summary>
+        public bool HasColumn(string column) => GetGridRows(GetGrid())[0].FindAllChildren().Any(header => header.Name == column);
 
         /// <summary>
         /// 1行分を入力する。row は 0 から数える。新規入力用の行に入力すると、その下に次の新規入力用の行ができる。
         /// </summary>
         public void SetRow(int row, TransferAction action, string source, string dest = null, TransferMode? mode = null)
         {
+            if (_kind == PlanKind.Release)
+            {
+                // リリースのタブは、列が役割の名前（新しい版・対象・バックアップ先）。転送元・転送先を、行の種類に合わせて入れる
+                // 先に入力できる列に入力して、新規入力用の行を普通の行にしてから（初期値の処理種別＝配置が入る）、処理種別を選ぶ
+                if (action == TransferAction.Backup)
+                {
+                    SetText(row, Msg.Column.Target, source);
+                    SetCombo(row, Msg.Column.Action, Msg.Actions[action]);
+                    if (dest != null) SetText(row, Msg.Column.BackupLocation, dest);
+                }
+                else
+                {
+                    SetText(row, Msg.Column.NewVersion, source);
+                    SetCombo(row, Msg.Column.Action, Msg.Actions[action]);
+                    if (dest != null) SetText(row, Msg.Column.Target, dest);
+                }
+                return;
+            }
             SetText(row, Msg.Column.Source, source);
             SetCombo(row, Msg.Column.Action, Msg.Actions[action]);
             if (dest != null) SetText(row, Msg.Column.Dest, dest);
@@ -262,7 +327,7 @@ namespace UT
             GetCell(row, column).Patterns.Value.Pattern.SetValue(displayText);
         }
 
-        public string GetText(int row, string column) => GetCell(row, column).Patterns.Value.Pattern.Value.Value;
+        public string GetText(int row, string column) => GetCellText(GetCell(row, column));
         public string GetStatus(int row) => GetText(row, Msg.Column.Status);
         public bool IsReadOnly(int row, string column) => GetCell(row, column).Patterns.Value.Pattern.IsReadOnly.Value;
 
@@ -278,6 +343,134 @@ namespace UT
         {
             ClickRowButton(row, Msg.Column.Exec);
             WaitUntil(() => IsExecuteAllEnabled && GetStatus(row) != Msg.Status.Proc && GetStatus(row) != Msg.Status.Wait, "個別実行が終わりませんでした。");
+        }
+
+        #endregion
+
+        #region 取り消す（リリースのタブ）
+
+        /// <summary>取り消しの履歴の行数（見るだけの一覧なので、新規入力用の行はない）</summary>
+        public int HistoryRowCount => GetGridRows(GetById("dgvRestore")).Length - 1;
+
+        /// <summary>取り消しの履歴の、行と列（見出し）を指定したセルの文字</summary>
+        public string GetHistoryText(int row, string column) => GetCellText(GetCell(GetById("dgvRestore"), row, column));
+
+        /// <summary>取り消しの履歴の、行のステータス</summary>
+        public string GetHistoryStatus(int row) => GetHistoryText(row, Msg.Column.Status);
+
+        /// <summary>取り消しの履歴の、全部の行のステータス</summary>
+        public string[] HistoryStatuses => Enumerable.Range(0, HistoryRowCount).Select(GetHistoryStatus).ToArray();
+
+        /// <summary>
+        /// アプリを閉じようとする（右上の × と同じ）。確認が出たら、AnswerDialog で答える。
+        /// </summary>
+        public void RequestClose() => NativeMethods.PostMessage(_window.Properties.NativeWindowHandle.Value, NativeMethods.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+
+        /// <summary>アプリが終了したか</summary>
+        public bool HasExited => _app.HasExited;
+
+        /// <summary>
+        /// 閉じるときの確認に答える。「はい」ならアプリが終了するまで待つ（終了するので、ダイアログが閉じるのは待たない）。
+        /// 確認の文を返す。
+        /// </summary>
+        public string AnswerCloseDialog(bool yes)
+        {
+            Window dialog = WaitForDialog();
+            string text = string.Join("\n", dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Select(t => t.Name));
+            if (!yes)
+            {
+                AnswerDialog(false);
+                return text;
+            }
+            Invoke(dialog.FindFirstDescendant(cf => cf.ByAutomationId("6"))); // 「はい」
+            WaitUntil(() => _app.HasExited, "アプリが終了しませんでした。");
+            return text;
+        }
+
+        /// <summary>「すべて確定」が押せるか</summary>
+        public bool IsFinalizeEnabled => GetById("btnFinalize").IsEnabled;
+
+        /// <summary>
+        /// 「すべて確定」を押し、確認に答える。「はい」なら、実行と履歴の作り直しが終わるまで待つ。確認の文（件数・容量）を返す。
+        /// </summary>
+        public string Finalize(bool yes = true)
+        {
+            int endCount = CountInLog(Msg.Run.RunEnd);
+            Invoke(GetById("btnFinalize"));
+            string message = AnswerDialogWithText(yes);
+            if (!yes) return message;
+
+            WaitUntil(() => CountInLog(Msg.Run.RunEnd) > endCount, "確定が終わりませんでした。");
+            WaitForHistoryRefreshed("確定した後の履歴の作り直しが終わりませんでした。");
+            return message;
+        }
+
+        /// <summary>
+        /// 本番から外れたファイルを残すか消すかを聞く画面に答える。画面の一覧と、見出し（移す先を含む）の文を返す。
+        ///   ・delete でなければ：残す。移し終わったことがログに出るまで待つ
+        ///   ・delete なら：消す。確認に confirmDelete で答える。「はい」なら消し終わるまで、「いいえ」なら画面がもう一度出るまで待つ
+        /// </summary>
+        public string AnswerLeftFiles(bool delete = false, bool confirmDelete = true)
+        {
+            Window dialog = WaitForDialog();
+            string text = dialog.FindFirstDescendant(cf => cf.ByAutomationId("lblLeftHeader")).Name + "\n"
+                        + dialog.FindFirstDescendant(cf => cf.ByAutomationId("txtLeftFiles")).Patterns.Value.Pattern.Value.Value;
+            int answered = CountInLogFormat(Msg.Profile.LeftFilesKept) + CountInLogFormat(Msg.Profile.LeftFilesDeleted);
+
+            if (!delete)
+            {
+                Invoke(dialog.FindFirstDescendant(cf => cf.ByAutomationId("btnKeep")));
+            }
+            else
+            {
+                Invoke(dialog.FindFirstDescendant(cf => cf.ByAutomationId("btnDelete")));
+                // 残す・消すの画面が閉じて、消す確認（MessageBox）が出るまで待つ
+                WaitUntil(() => _window.ModalWindows.Length == 1 && _window.ModalWindows[0].FindFirstDescendant(cf => cf.ByAutomationId("btnKeep")) == null,
+                          "消す確認が出ませんでした。");
+                Window confirm = _window.ModalWindows[0];
+                Invoke(confirm.FindFirstDescendant(cf => cf.ByAutomationId(confirmDelete ? "6" : "7")));
+                if (!confirmDelete)
+                {
+                    // 「いいえ」なら、残すか消すかの画面がもう一度出る
+                    WaitUntil(() => _window.ModalWindows.Length == 1 && _window.ModalWindows[0].FindFirstDescendant(cf => cf.ByAutomationId("btnKeep")) != null,
+                              "残すか消すかの画面が、もう一度出ませんでした。");
+                    return text;
+                }
+            }
+            WaitUntil(() => _window.ModalWindows.Length == 0, "本番から外れたファイルの画面が閉じませんでした。");
+            WaitUntil(() => CountInLogFormat(Msg.Profile.LeftFilesKept) + CountInLogFormat(Msg.Profile.LeftFilesDeleted) > answered,
+                      "本番から外れたファイルの扱いが終わりませんでした。");
+            return text;
+        }
+
+        /// <summary>「いちばん新しいリリースを取り消す」が押せるか</summary>
+        public bool IsRestoreEnabled => GetById("btnRestore").IsEnabled;
+
+        /// <summary>
+        /// 「いちばん新しいリリースを取り消す」を押し、確認に答える。「はい」なら、実行が終わるまで待つ。
+        /// 全部取り消せたら履歴が作り直される（実行中のステータスが消える）ので、それも待つ。失敗したときは作り直されない。
+        /// </summary>
+        public void Restore(bool yes = true)
+        {
+            int endCount = CountInLog(Msg.Run.RunEnd);
+            Invoke(GetById("btnRestore"));
+            AnswerDialog(yes);
+            if (!yes) return;
+            WaitUntil(() => CountInLog(Msg.Run.RunEnd) > endCount, "取り消しが終わりませんでした。");
+            WaitForHistoryRefreshed("取り消した後の履歴の作り直しが終わりませんでした。");
+        }
+
+        /// <summary>
+        /// 取り消しの履歴が作り直されるのを待つ（実行中のステータスが消え、履歴のステータスだけになる。失敗したときは作り直されないので、エラーが出たら待つのをやめる）。
+        /// </summary>
+        private void WaitForHistoryRefreshed(string timeoutMessage)
+        {
+            var historyStatuses = new[] { Msg.Status.UndoNext, Msg.Status.UndoWaiting };
+            WaitUntil(() =>
+            {
+                string[] statuses = HistoryStatuses;
+                return statuses.Contains(Msg.Status.Err) || statuses.All(status => historyStatuses.Contains(status));
+            }, timeoutMessage);
         }
 
         #endregion
@@ -358,17 +551,46 @@ namespace UT
         /// </summary>
         private AutomationElement FindById(string automationId) => _window.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
 
-        private AutomationElement GetGrid() => GetById("dgvTasks");
+        /// <summary>
+        /// 今のタブの一覧の部品（PlanEditor）の中で、AutomationId で要素を探す。見つかるまで少し待ち、見つからなければ例外。
+        /// </summary>
+        private AutomationElement GetInEditor(string automationId)
+        {
+            var element = Retry.WhileNull(() => FindInEditor(automationId), Timeout).Result;
+            if (element == null) throw new InvalidOperationException($"一覧の部品「{_editorId}」に「{automationId}」が見つかりません。");
+            return element;
+        }
+
+        /// <summary>
+        /// 今のタブの一覧の部品の中で、今この瞬間にある要素を探す（待たない）。見つからなければ null。
+        /// </summary>
+        private AutomationElement FindInEditor(string automationId)
+        {
+            AutomationElement editor = FindById(_editorId);
+            if (editor == null) return null;
+            return editor.FindFirstDescendant(cf => cf.ByAutomationId(automationId));
+        }
+
+        private AutomationElement GetGrid() => GetInEditor("dgvTasks");
+
+        /// <summary>セルの文字</summary>
+        private static string GetCellText(AutomationElement cell)
+        {
+            // 空のセルは、UI Automation では「(Null)」という文字で読める（DataGridView がそう返す）。画面では空なので "" にする
+            string text = cell.Patterns.Value.Pattern.Value.Value;
+            if (text == "(Null)") return "";
+            return text;
+        }
 
         /// <summary>
         /// 一覧の行を「見出しの行, 1行目, 2行目, …, 新規入力用の行」の順で返す。
         /// 行が多くて画面に入りきらないと、スクロールバーも一覧の子要素として先頭に入ってくるので、それを除く。
         /// （画面の外の行も要素としては全部あるので、スクロールしなくても読み書きできる）
         /// </summary>
-        private AutomationElement[] GetGridRows()
+        private static AutomationElement[] GetGridRows(AutomationElement grid)
         {
             // 一覧の行は ControlType を持たない（そのまま読むと例外になる）ので、取れないときは既定値として扱う
-            return GetGrid().FindAllChildren()
+            return grid.FindAllChildren()
                             .Where(child => child.Properties.ControlType.ValueOrDefault != ControlType.ScrollBar)
                             .ToArray();
         }
@@ -377,11 +599,16 @@ namespace UT
         /// セルを探す。グリッドの子要素は「見出しの行, 1行目, 2行目, …」の順に並び、
         /// 各行の子要素は「行見出し, 1列目, 2列目, …」の順に並んでいる。
         /// </summary>
-        private AutomationElement GetCell(int row, string column)
+        private AutomationElement GetCell(int row, string column) => GetCell(GetGrid(), row, column);
+
+        /// <summary>
+        /// 指定した一覧（grid）のセルを探す。
+        /// </summary>
+        private AutomationElement GetCell(AutomationElement grid, int row, string column)
         {
             var cell = Retry.WhileNull(() =>
             {
-                var rows = GetGridRows();
+                var rows = GetGridRows(grid);
                 if (rows.Length <= row + 1) return null; // その行がまだない
 
                 int col = Array.FindIndex(rows[0].FindAllChildren(), header => header.Name == column);
@@ -451,6 +678,7 @@ namespace UT
         {
             public const uint BM_CLICK = 0x00F5;
             public const uint WM_COMMAND = 0x0111;
+            public const uint WM_CLOSE = 0x0010;
             public const uint CB_SETCURSEL = 0x014E;
             public const uint CB_FINDSTRINGEXACT = 0x0158;
             public const int CBN_SELCHANGE = 1;
@@ -479,6 +707,24 @@ namespace UT
         }
 
         private int CountInLog(string text) => Regex.Matches(Log, Regex.Escape(text)).Count;
+
+        /// <summary>{0} などの入る文言が、ログに何回出たか（{0} などは何でもよいとして数える）。</summary>
+        private int CountInLogFormat(string format)
+        {
+            string pattern = Regex.Replace(Regex.Escape(format), @"\\\{\d+}", ".*?");
+            return Regex.Matches(Log, pattern).Count;
+        }
+
+        /// <summary>
+        /// いま出ている確認（MessageBox）の文を読んでから、「はい」「いいえ」で答える。閉じるまで待つ。
+        /// </summary>
+        private string AnswerDialogWithText(bool yes)
+        {
+            Window dialog = WaitForDialog();
+            string text = string.Join("\n", dialog.FindAllDescendants(cf => cf.ByControlType(ControlType.Text)).Select(t => t.Name));
+            AnswerDialog(yes);
+            return text;
+        }
 
         /// <summary>
         /// 日付ごとのログファイル（yyyyMMdd.log）を古い順に読んでつなげる（テストが日付をまたいでも全部読めるように）。

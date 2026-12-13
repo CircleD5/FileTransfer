@@ -5,10 +5,12 @@ using System.IO.Abstractions.TestingHelpers;
 namespace UT
 {
     /// <summary>
-    /// 決めた回数だけファイルをコピーしたら、それ以降のコピーを「ディスクの空き容量が足りない」で失敗させるファイルシステム。
-    /// 容量不足で途中で止まったときに、取り返しのつかない状態にならないかを確かめるテスト用。
-    /// （MockFileSystem は空き容量を数えないので、コピーの回数で容量不足を再現する）
-    /// 中身は MockFileSystem をそのまま使い、ファイルのコピーだけを差し替える。
+    /// 決めたところで失敗を起こすファイルシステム（障害を起こしてみるテスト用）。
+    /// ・決めた回数だけファイルをコピーしたら、それ以降のコピーを「ディスクの空き容量が足りない」で失敗させる
+    ///   （MockFileSystem は空き容量を数えないので、コピーの回数で容量不足を再現する）
+    /// ・名前が決めた終わり方のファイル（.done など）への書き込みを失敗させる
+    /// 途中で止まったときに、取り返しのつかない状態や、ありえない状態にならないかを確かめるのに使う。
+    /// 中身は MockFileSystem をそのまま使い、ファイルのコピーと書き込みだけを差し替える。
     /// </summary>
     public class DiskFullFileSystem : IFileSystem
     {
@@ -29,8 +31,18 @@ namespace UT
         /// </summary>
         public void FailAfterCopies(int count) => _file.RemainingCopies = count;
 
-        /// <summary>容量を空けた状態に戻す（コピーが失敗しなくなる）。</summary>
-        public void FreeUp() => _file.RemainingCopies = int.MaxValue;
+        /// <summary>容量を空けた状態に戻す（コピーも書き込みも失敗しなくなる）。</summary>
+        public void FreeUp()
+        {
+            _file.RemainingCopies = int.MaxValue;
+            _file.FailingWriteSuffix = null;
+        }
+
+        /// <summary>
+        /// 名前が suffix で終わるファイルへの書き込み（WriteAllText）を失敗させる。
+        /// 印（.done など）を書く直前で落ちたときに、ありえない状態にならないかを確かめる用。
+        /// </summary>
+        public void FailWritesTo(string suffix) => _file.FailingWriteSuffix = suffix;
 
         public IFile File => _file;
         public IDirectory Directory => _inner.Directory;
@@ -49,6 +61,14 @@ namespace UT
         {
             /// <summary>あと何回コピーできるか</summary>
             public int RemainingCopies { get; set; } = int.MaxValue;
+            /// <summary>書き込みを失敗させるファイル名の終わり（null なら失敗させない）</summary>
+            public string FailingWriteSuffix { get; set; }
+
+            public override void WriteAllText(string path, string contents)
+            {
+                if (FailingWriteSuffix != null && path.EndsWith(FailingWriteSuffix)) throw new IOException("書き込みに失敗しました（テスト）。");
+                base.WriteAllText(path, contents);
+            }
 
             public CountingFile(IMockFileDataAccessor accessor) : base(accessor) { }
 

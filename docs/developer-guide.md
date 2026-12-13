@@ -1,13 +1,17 @@
 # FileTransfer2 開発者ガイド
 
-コードを読む・直す・機能を足す人向けの説明です。使い方は [利用者ガイド](user-guide.md) を見てください。
+コードを読む・直す・機能を足す人向けの説明です。
 
-## 1. 方針
+| ドキュメント | 内容 |
+|---|---|
+| [設計ガイド](design.md) | **なぜこう作るのか**（設計の思想）と、**どう実装するか**（失敗しても戻せる作りのパターン）、設計のチェック方法。**先に読んでください** |
+| このガイド | コードの場所、処理の流れ、機能の足し方、ビルドとテスト、コーディングの決まり |
+| [利用者ガイド](user-guide.md) | 使い方 |
 
-- **シンプルさを優先する**。教材としても使うので、初心者が読んで分かることを大事にする。
-- **本番アプリに近い形にする**。設定や文言はファイルに出し、プログラムを直さずに変えられるようにする。
-- **設定に既定値を持たない**。ファイルや項目が欠けていたら、起動時に「設定エラー」で止める。
-- **失敗したらその場で止める**。続けるか止めるかの判断は、呼び出し側（画面）でまとめて行う。
+## 1. コーディングの決まり
+
+設計の思想（シンプルさ、戻せることを優先、早く失敗する、標準を優先、など）は [設計ガイド 1章](design.md#1-設計の思想) を見てください。ここでは、コードの書き方の決まりだけを書きます。
+
 - **メソッドとプロパティには、private のものも含めて `/// <summary>` で説明を書く**。何をするかを1〜2行で書き、分かりにくいものには例を付ける。イベント処理には、どのボタンや操作のときに呼ばれるかを書く。
 - **条件分岐は if / else を基本にする**。行数を短くするよりも、他の人が理解するまでの時間を短くすることを優先する。
   - 三項演算子（`条件 ? A : B`）は、それで簡潔になるとき（見た目の値を2つから選ぶだけ、など）にだけ使う。長くなるときは、条件・真・偽の3行に分ける。
@@ -43,19 +47,22 @@ FileTransfer2\                 アプリ本体（.NET Framework 4.8 / WinForms�
   AppConfig.cs                 設定ファイルの読み込み（ConfigException）
   SettingsSection.cs           settings.config の項目の宣言（.NET 標準の設定セクション）
   Messages.cs                  文言（messages.json）の型
-  Form1.cs / Form1.Designer.cs 画面
-  FileTransferEngine.cs        1行分のファイル操作（コピー・移動・削除・配置・退避・復元）
-  TransferTask.cs              1行分のデータ、入力チェック、TSV との変換
+  Form1.cs / Form1.Designer.cs 画面（タブ・中止・ログ・自動処理・取り消しの履歴・すべて確定）
+  LeftFilesDialog.cs           取り消しで本番から外れたファイルを、残すか消すかを聞く画面
+  PlanEditor.cs / .Designer.cs 計画の編集と実行の部品（一覧・プロファイル・実行ボタン）。2つのタブで1つずつ使う
+  PlanRunner.cs                実行役（計画を上から順に実行する。アプリに1つ）
+  FileTransferEngine.cs        1行分のファイル操作（コピー・移動・削除・配置・バックアップ・取り消し・確定）
+  TransferTask.cs              1行分のデータ、計画の種類（PlanKind）、入力チェック、TSV との変換
   TaskFile.cs                  TSV ファイルの読み書き
-  RestorePlan.cs               復元用の計画を作る
+  RestorePlan.cs               取り消し用の計画を作る・並べる・確定の行を作る
   LogFiles.cs                  古いログの削除
   settings.config / messages.json / forbidden_paths.txt / deploy_keep.txt
                                設定ファイル（ビルドすると exe の横にコピーされる）
 UT\                            テスト（xUnit）
   Helpers\AppDriver.cs         画面操作をまとめたクラス（UI テスト用）
   Helpers\TempConfigFiles.cs   テスト用の設定ファイル一式を一時フォルダに作る
-  Helpers\DiskFullFileSystem.cs 決めた回数コピーしたら容量不足にする偽物のファイルシステム（容量不足のテスト用）
-docs\                          ドキュメント
+  Helpers\DiskFullFileSystem.cs 決めたところで失敗を起こす偽物のファイルシステム（容量不足・書き込みの失敗のテスト用）
+docs\                          ドキュメント（design.md：設計ガイド、developer-guide.md：このガイド、user-guide.md：利用者ガイド）
 REVIEW.md                      レビューの指摘と判断、変更の記録
 ```
 
@@ -64,20 +71,29 @@ REVIEW.md                      レビューの指摘と判断、変更の記録
 ```
 Program ──読み込む──▶ AppConfig ──持つ──▶ Messages（文言）
    │
-   └─作る─▶ Form1（画面）
-              ├─ 一覧の行 ⇄ TransferTask（ReadTask / LoadRows）
-              ├─ プロファイル ⇄ TaskFile（TSV）
-              ├─ 実行の後 ─▶ RestorePlan（実行した行から、復元用の計画を自動で作る）
-              └─ 実行 ─▶ FileTransferEngine.ProcessRow（1行ずつ）
+   └─作る─▶ Form1（画面：タブ・中止・ログ・自動処理・取り消す）
+              ├─ PlanRunner（実行役。1つだけ）─▶ FileTransferEngine.ProcessRow（1行ずつ）
+              ├─ PlanEditor「ファイル操作」（PlanKind.FileOperation：コピー・移動・削除）
+              ├─ PlanEditor「リリース」  （PlanKind.Release：配置・バックアップ）
+              │     ├─ 一覧の行 ⇄ TransferTask（ReadTask / LoadRows）
+              │     ├─ プロファイル ⇄ TaskFile（TSV。種類ごとに別のフォルダ）
+              │     └─ 実行 ─▶ PlanRunner.RunAsync
+              ├─ リリースの実行の後 ─▶ RestorePlan（実行した行から、取り消し用の計画を作る）
+              └─ 取り消す ─▶ PlanRunner.RunAsync（PlanKind.Restore）
 ```
+
+- **計画の種類（`PlanKind`）**ごとに、使える処理種別（`TransferTask.ActionsFor`）とプロファイルの置き場所が決まる。種類が違う処理種別の行は、`Validate` で入力エラーになる（画面のプルダウンでも選べない）。混ぜると戻せない計画ができるため（[設計ガイド 3-11](design.md#3-11-混ぜられない作りにする種類でタブを分ける)）。
+- **実行役（`PlanRunner`）はアプリに1つ**。どのタブ・自動処理からの実行も、ここを通る。実行中に頼まれた実行は始めない（`RunResult.NotStarted`）。画面の部品は持たず、`RunningChanged`・`ProgressChanged` のイベントで知らせ、各部品はそれを見て操作できなくなる。
 
 | クラス | 役割 | 画面に依存するか |
 |---|---|---|
 | `FileTransferEngine` | ファイル操作。何か変えたか（「変更なし」か）を返し、失敗したら例外を投げる | しない（`IFileSystem` を受け取るので、テストで偽物に差し替えられる） |
-| `TransferTask` | 1行分のデータ。入力チェック（`Validate`）と TSV 変換 | しない |
+| `TransferTask` | 1行分のデータ。計画の種類ごとの処理種別（`ActionsFor`）、入力チェック（`Validate`）と TSV 変換 | しない |
+| `PlanRunner` | 実行の流れ（上から順に、失敗・中止で止める、1度に1つ） | しない（画面にはイベントで知らせる） |
 | `TaskFile` / `RestorePlan` / `LogFiles` | ファイルの読み書き、計画の生成、ログの整理 | しない |
 | `AppConfig` / `Messages` | 設定と文言 | しない |
-| `Form1` | 画面の操作と、実行の流れの管理 | する |
+| `PlanEditor` | 一覧の編集、プロファイル、実行ボタン | する |
+| `Form1` | タブ・中止・ログ・自動処理・取り消す | する |
 
 画面に依存しない部分は、ユニットテストで直接確かめられる。
 
@@ -93,28 +109,30 @@ Program.Main
   │   （どこかで失敗したら ConfigException →「設定エラー」を表示して終了）
   ├ log4net の設定      settings.config の <log4net> を読む。出力先は LogDir
   └ Form1
-      ├ 列・文言の設定
-      ├ 自動処理の準備、古いログの削除
-      ├ プロファイルの一覧を作る
-      └ DefaultProfile を読み込む
+      ├ PlanRunner を作る
+      ├ PlanEditor.Setup（ファイル操作・リリース）  列・文言・プロファイルの一覧
+      ├ 自動処理の準備、古いログの削除、取り消し用の計画の一覧
+      └ DefaultProfile を「ファイル操作」タブに読み込む
 ```
 
-### 実行（一括・個別・自動処理で共通）
+### 実行（一括・個別・自動処理・取り消すで共通）
 
 ```
-btnExecuteAll_Click / ExecuteRowAsync / RunPlanFileAsync
-  ├ RunPlanAsync(計画, 1件目の行番号, 状態を受け取る処理, 行の結果を入れる一覧)
+PlanEditor.btnExecuteAll_Click / ExecuteRowAsync、Form1.RunPlanFileAsync（自動処理）/ btnRestore_Click（取り消す）/ btnFinalize_Click（すべて確定）
+  ├ PlanRunner.RunAsync(計画, 計画の種類, 1件目の行番号, 状態を受け取る処理, 行の結果を入れる一覧)
+  │   ├ 実行中なら何もしない（NotStarted）。始めたら RunningChanged で知らせる
   │   ├ 開始ログ・実行者
   │   └ 1件ずつ（「中止」が押されていたら、残りを「未実行」にして止める）
   │       └ RunTaskAsync → RowOutcome
-  │           ├ TransferTask.Validate        入力エラーなら InputError
+  │           ├ TransferTask.Validate        入力エラー（計画の種類に合わない処理種別を含む）なら InputError
   │           └ Task.Run(engine.ProcessRow)  何か変えたら Changed（完了）、何もしなかったら Unchanged（変更なし）、例外なら Failed
   │       → InputError / Failed なら、残りを「未実行」にして止める
-  └ SaveExecutedRestorePlan       退避・配置を実行していたら、実行した行から 〇〇_復元_日時.tsv を作る
+  └ PlanEditor.Executed イベント → Form1.SaveExecutedRestorePlan（リリースのタブだけ）
+        実行した行から RestorePlansDir\プロファイル名_日時.tsv を作り、「取り消す」の一覧を作り直す
 ```
 
-- 3つの違いは「行の状態を画面に出すかどうか」だけで、`RunPlanAsync` に渡す処理（`setStatus`）で切り替えている。
-- 復元用の計画は、実行が終わった後（失敗・中止で止まった場合も）に作る。アプリが強制終了されたときは作られない。
+- 違いは「計画の種類」と「行の状態をどこに出すか（出さないか）」だけで、`RunAsync` に渡す値（`kind`・`setStatus`）で切り替えている。
+- 取り消し用の計画は、実行が終わった後（失敗・中止で止まった場合も）に作る。アプリが強制終了されたときは作られない。
 
 ### プロファイルの選択
 
@@ -148,12 +166,19 @@ cmbProfiles_SelectedIndexChanged
 ### 処理種別を1つ足す場合のチェックリスト
 
 1. `FileTransferEngine.cs` の `TransferAction`（必要なら `TransferMode`）に値を足す
-2. `TransferTask.Actions`（プルダウンの並び）と `ModesFor` に足す。入力チェックが必要なら `Validate` も
+2. `TransferTask.ActionsFor`（どの種類の計画で使うか。プルダウンの並び）と `ModesFor` に足す。入力チェックが必要なら `Validate` も
 3. `messages.json` の `Actions`・`Modes`・`SourceHints`・`DestHints` に文言を足す（足し忘れると起動時にエラーで分かる）
 4. `FileTransferEngine.ProcessRow` に処理を足す
-5. 画面で使わないセルがあれば、`Form1.UpdateRowState` で灰色にする
-6. 元に戻せる処理なら `RestorePlan` に、戻せないなら何もしない（混ざると、実行したときに復元用が作られない）
-7. テストを書く（ファイル操作は `MockFileSystem`、画面は `AppDriver`）
+5. 画面で使わないセルがあれば、`PlanEditor.UpdateRowState`（リリースは `UpdateReleaseRowState`）で灰色にする。リリースのタブは列が役割の名前（新しい版・対象・バックアップ先）なので、TSV の転送元・転送先との付け替え（`ReadTask`・`LoadRows`）と、空のときの知らせ（`TransferTask.EmptyMessage`）も足す
+6. 元に戻せる処理ならリリース（`RestorePlan` にも足す）、戻せないならファイル操作に入れる。**1つの種類の計画に、戻せる処理と戻せない処理を混ぜない**
+7. テストを書く（ファイル操作は `MockFileSystem`、画面は `AppDriver`）。失敗したときに戻せるかも、`DiskFullFileSystem` で失敗を起こして確かめる
+
+### ファイル操作を足す・直すときの決まり
+
+- **フォルダの中をたどるときは、必ず `FileTransferEngine.Walk` を通す**。`Directory.GetFiles(..., SearchOption.AllDirectories)` などは使わない（.NET Framework はリンクの先までたどり、対象の外を消してしまうため。[設計ガイド 3-6](design.md#3-6-安全網は入らないで作る触らない場所リンク)）
+- **触らない場所は `IsAvoided` で避ける**。エラーにはしない
+- **パスをそろえるときは `FileTransferEngine.ToFullPath` を使う**（解釈を1か所にするため）
+- **状態を変える処理を足したら、状態の表（[設計ガイド 2章](design.md#2-状態機械で考える)）を更新し、印を書く順番を確かめる**
 
 ### 設定項目を1つ足す場合
 
@@ -190,9 +215,10 @@ cmbProfiles_SelectedIndexChanged
 | テストファイル | 内容 |
 |---|---|
 | `FileTransferEngineTests` / `DeployTests` / `BackupRestoreTests` / `AvoidTests` | ファイル操作（`MockFileSystem` で、実際のファイルは触らない）。`AvoidTests` は触らない場所 |
-| `DiskFullTests` | 配置・退避・復元の途中で容量不足になっても、再実行か復元で元に戻ること |
-| `TransferTaskTests` / `RestorePlanTests` / `AppConfigTests` / `LogFilesTests` | データ・計画・設定・ログ |
-| `UiTests` / `E2ETests` / `StartupTests` / `StopTests` | アプリを起動して画面から操作する（`StopTests` は「中止」と進み具合） |
+| `DiskFullTests` | 配置・バックアップ・取り消しの途中で容量不足や書き込みの失敗が起きても、再実行か取り消しで元に戻ること |
+| `RealFileSystemTests` | 本物のファイルでしか確かめられないもの（ジャンクションの先を消さない、使用中の印） |
+| `TransferTaskTests` / `RestorePlanTests` / `AppConfigTests` / `LogFilesTests` | データ・計画（種類ごとの処理種別を含む）・設定・ログ |
+| `UiTests` / `E2ETests` / `StartupTests` / `StopTests` | アプリを起動して画面から操作する（`StopTests` は「中止」と進み具合。タブの分け方・取り消すは `UiTests` と `E2ETests`） |
 
 ## 8. UI テスト（AppDriver）の書き方とハマりどころ
 
@@ -203,6 +229,18 @@ _app.SetRow(0, TransferAction.Copy, src, WorkPath(@"out\"));
 _app.ExecuteAll();
 Assert.Equal(_app.Msg.Status.Done, _app.GetStatus(0));
 ```
+
+一覧・プロファイル・実行ボタンは、2つのタブに同じ名前（`dgvTasks` など）で1つずつある。`AppDriver` は `UseTab` で選んだタブの部品（`editorFileOperation` / `editorRelease`）の中だけを探す（最初は「ファイル操作」）。
+
+```csharp
+_app.UseTab(PlanKind.Release);
+_app.SetRow(0, TransferAction.Deploy, release, target);   // 新しい版・対象に入る
+_app.SetRow(1, TransferAction.Backup, data, backupRoot);  // 対象・バックアップ先に入る
+_app.Restore();                                           // いちばん新しいリリースを取り消す
+Assert.Equal(_app.Msg.Status.UndoFinished, _app.GetHistoryStatus(0));
+```
+
+リリースのタブは列の名前が違う（新しい版・対象・バックアップ先）。`SetRow` は、ファイル操作と同じ「転送元・転送先」の引数で受け取り、行の種類に合わせて列に入れる（TSV に保存される形と同じ並び）。取り消しの履歴は `HistoryRowCount`・`GetHistoryText`・`GetHistoryStatus` で読む。
 
 `AppDriver` に操作を足すときは、次の点に気をつける（実際にハマった点）。
 
@@ -217,6 +255,8 @@ Assert.Equal(_app.Msg.Status.Done, _app.GetStatus(0));
 | ログが長くなると「実行が終わりませんでした」で失敗する | 画面のログ欄（TextBox）を UI Automation で読むと、4,096文字で切れる | ログはログファイルから読む（`AppDriver.Log`）。画面のログ欄を確かめたいときだけ `ScreenLog` を使う |
 | ラベルが「画面に見つかりません」になる | `AutoSize` のラベルは、文字が空のとき幅が 0 になり、UI Automation から見えなくなる | 文字が空になることがあるラベルは、`AutoSize` を外して大きさを決めておく（`lblProgress`） |
 | 「2回続けて押しても1回だけ実行される」のテストが、2回実行されて失敗する | 実行がすぐ終わると、2回目のクリックが届く前に1回目が終わり、正しく2回目が実行される | 行の間の待ち時間（`RowDelayMs`）を長くして、2回目のクリックが必ず実行中に届くようにする（`StopTests`） |
+| 同じ名前の部品が2つあり、違うタブのものを操作してしまう | UI Automation の AutomationId は WinForms のコントロールの Name で、部品（UserControl）を2つ置くと中身の名前が重なる | 部品の Name（`editorRelease` など）で探してから、その中を探す（`GetInEditor`）。表示していないタブの中身は、UI Automation からは見えない |
+| 空のセルの文字が `"(Null)"` になる | DataGridView は、空のセルを UI Automation に「(Null)」という文字で返す | `GetCellText` で `""` にしている |
 | テスト中にたまに失敗する | テストが開いたアプリの画面を人が触った（クリックで編集中のセルが確定されるなど） | テスト中は、開いたアプリの画面に触らない |
 
 画面が UI Automation からどう見えているか分からないときは、`DumpTree` で書き出す。

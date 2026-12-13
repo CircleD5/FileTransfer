@@ -46,12 +46,22 @@ namespace FileTransfer2
         [StringValidator(MinLength = 1)]
         public string AutoRunErrorDir => (string)this["AutoRunErrorDir"];
 
-        /// <summary>プロファイル（TSV）の保存先</summary>
-        [ConfigurationProperty("ProfilesDir", IsRequired = true, DefaultValue = "-")]
+        /// <summary>「ファイル操作」タブのプロファイル（TSV）の保存先</summary>
+        [ConfigurationProperty("FileOperationProfilesDir", IsRequired = true, DefaultValue = "-")]
         [StringValidator(MinLength = 1)]
-        public string ProfilesDir => (string)this["ProfilesDir"];
+        public string FileOperationProfilesDir => (string)this["FileOperationProfilesDir"];
 
-        /// <summary>起動時に読み込むプロファイルの名前。空でもよい（"" なら読み込まない）が、項目そのものは必須</summary>
+        /// <summary>「リリース」タブのプロファイル（TSV）の保存先</summary>
+        [ConfigurationProperty("ReleaseProfilesDir", IsRequired = true, DefaultValue = "-")]
+        [StringValidator(MinLength = 1)]
+        public string ReleaseProfilesDir => (string)this["ReleaseProfilesDir"];
+
+        /// <summary>リリースを実行したときに自動で作る、取り消し用の計画（TSV）の保存先</summary>
+        [ConfigurationProperty("RestorePlansDir", IsRequired = true, DefaultValue = "-")]
+        [StringValidator(MinLength = 1)]
+        public string RestorePlansDir => (string)this["RestorePlansDir"];
+
+        /// <summary>起動時に「ファイル操作」タブに読み込むプロファイルの名前。空でもよい（"" なら読み込まない）が、項目そのものは必須</summary>
         [ConfigurationProperty("DefaultProfile", IsRequired = true)]
         public string DefaultProfile => (string)this["DefaultProfile"];
 
@@ -65,10 +75,15 @@ namespace FileTransfer2
         [IntegerValidator(MinValue = 0)]
         public int LogRetentionDays => (int)this["LogRetentionDays"];
 
-        /// <summary>配置のときに本番フォルダを退避する先</summary>
+        /// <summary>配置のときに本番フォルダをバックアップする先</summary>
         [ConfigurationProperty("BackupDir", IsRequired = true, DefaultValue = "-")]
         [StringValidator(MinLength = 1)]
         public string BackupDir => (string)this["BackupDir"];
+
+        /// <summary>取り消しで本番から外れたファイルを「残す」ときに移す先（この下に、取り消した日時のフォルダができる）</summary>
+        [ConfigurationProperty("LeftFilesDir", IsRequired = true, DefaultValue = "-")]
+        [StringValidator(MinLength = 1)]
+        public string LeftFilesDir => (string)this["LeftFilesDir"];
 
         /// <summary>配置のときに本番に残すものの一覧ファイルの場所</summary>
         [ConfigurationProperty("DeployKeepFile", IsRequired = true, DefaultValue = "-")]

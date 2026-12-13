@@ -1,4 +1,4 @@
-﻿namespace FileTransfer2
+namespace FileTransfer2
 {
     partial class Form1
     {
@@ -28,164 +28,185 @@
         /// </summary>
         private void InitializeComponent()
         {
-            this.btnExecuteAll = new System.Windows.Forms.Button();
             this.btnStop = new System.Windows.Forms.Button();
             this.lblProgress = new System.Windows.Forms.Label();
-            this.dgvTasks = new System.Windows.Forms.DataGridView();
-            this.txtLog = new System.Windows.Forms.TextBox();
-            this.btnSave = new System.Windows.Forms.Button();
-            this.btnSaveAs = new System.Windows.Forms.Button();
+            this.tabMain = new System.Windows.Forms.TabControl();
+            this.tabFileOperation = new System.Windows.Forms.TabPage();
             this.chkAutoRun = new System.Windows.Forms.CheckBox();
-            this.cmbProfiles = new System.Windows.Forms.ComboBox();
-            this.pnlUnsaved = new System.Windows.Forms.Panel();
-            this.lblUnsaved = new System.Windows.Forms.Label();
-            this.btnDiscardAndLoad = new System.Windows.Forms.Button();
-            this.btnCancelLoad = new System.Windows.Forms.Button();
-            ((System.ComponentModel.ISupportInitialize)(this.dgvTasks)).BeginInit();
-            this.pnlUnsaved.SuspendLayout();
+            this.editorFileOperation = new FileTransfer2.PlanEditor();
+            this.tabRelease = new System.Windows.Forms.TabPage();
+            this.editorRelease = new FileTransfer2.PlanEditor();
+            this.lblRestore = new System.Windows.Forms.Label();
+            this.btnRestore = new System.Windows.Forms.Button();
+            this.btnFinalize = new System.Windows.Forms.Button();
+            this.dgvRestore = new System.Windows.Forms.DataGridView();
+            this.txtLog = new System.Windows.Forms.TextBox();
+            this.tabMain.SuspendLayout();
+            this.tabFileOperation.SuspendLayout();
+            this.tabRelease.SuspendLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvRestore)).BeginInit();
             this.SuspendLayout();
-            // 
-            // btnExecuteAll
-            // 
-            this.btnExecuteAll.Location = new System.Drawing.Point(12, 20);
-            this.btnExecuteAll.Name = "btnExecuteAll";
-            this.btnExecuteAll.Size = new System.Drawing.Size(86, 24);
-            this.btnExecuteAll.TabIndex = 0;
-            this.btnExecuteAll.Text = "すべて実行";
-            this.btnExecuteAll.UseVisualStyleBackColor = true;
             //
-            // btnStop（実行中だけ押せる。今の行が終わったら止める）
+            // btnStop（実行中だけ押せる。今の行が終わったら止める。どのタブ・自動処理の実行にも効く）
             //
             this.btnStop.Enabled = false;
-            this.btnStop.Location = new System.Drawing.Point(104, 20);
+            this.btnStop.Location = new System.Drawing.Point(12, 8);
             this.btnStop.Name = "btnStop";
             this.btnStop.Size = new System.Drawing.Size(60, 24);
-            this.btnStop.TabIndex = 9;
+            this.btnStop.TabIndex = 0;
             this.btnStop.Text = "中止";
             this.btnStop.UseVisualStyleBackColor = true;
             //
             // lblProgress（実行中の進み具合「n / 全件」）
             //
-            this.lblProgress.Location = new System.Drawing.Point(714, 26);
+            this.lblProgress.Location = new System.Drawing.Point(84, 14);
             this.lblProgress.Name = "lblProgress";
-            this.lblProgress.Size = new System.Drawing.Size(200, 12);
-            this.lblProgress.TabIndex = 10;
-            // 
-            // dgvTasks
-            // 
-            this.dgvTasks.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-            this.dgvTasks.Location = new System.Drawing.Point(12, 84);
-            this.dgvTasks.Name = "dgvTasks";
-            this.dgvTasks.RowTemplate.Height = 21;
-            this.dgvTasks.Size = new System.Drawing.Size(1244, 280);
-            this.dgvTasks.TabIndex = 1;
-            // 
+            this.lblProgress.Size = new System.Drawing.Size(300, 12);
+            this.lblProgress.TabIndex = 1;
+            //
+            // tabMain（ファイル操作とリリースを、タブで分ける）
+            //
+            this.tabMain.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom)
+            | System.Windows.Forms.AnchorStyles.Left)
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.tabMain.Controls.Add(this.tabFileOperation);
+            this.tabMain.Controls.Add(this.tabRelease);
+            this.tabMain.Location = new System.Drawing.Point(12, 38);
+            this.tabMain.Name = "tabMain";
+            this.tabMain.SelectedIndex = 0;
+            this.tabMain.Size = new System.Drawing.Size(1258, 440);
+            this.tabMain.TabIndex = 2;
+            //
+            // tabFileOperation
+            //
+            this.tabFileOperation.Controls.Add(this.editorFileOperation);
+            this.tabFileOperation.Controls.Add(this.chkAutoRun);
+            this.tabFileOperation.Location = new System.Drawing.Point(4, 22);
+            this.tabFileOperation.Name = "tabFileOperation";
+            this.tabFileOperation.Size = new System.Drawing.Size(1250, 414);
+            this.tabFileOperation.TabIndex = 0;
+            this.tabFileOperation.Text = "ファイル操作";
+            this.tabFileOperation.UseVisualStyleBackColor = true;
+            //
+            // chkAutoRun（自動処理はファイル操作だけ）
+            //
+            this.chkAutoRun.AutoSize = true;
+            this.chkAutoRun.Location = new System.Drawing.Point(10, 8);
+            this.chkAutoRun.Name = "chkAutoRun";
+            this.chkAutoRun.Size = new System.Drawing.Size(72, 16);
+            this.chkAutoRun.TabIndex = 0;
+            this.chkAutoRun.Text = "自動処理";
+            this.chkAutoRun.UseVisualStyleBackColor = true;
+            //
+            // editorFileOperation
+            //
+            this.editorFileOperation.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom)
+            | System.Windows.Forms.AnchorStyles.Left)
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.editorFileOperation.Location = new System.Drawing.Point(0, 28);
+            this.editorFileOperation.Name = "editorFileOperation";
+            this.editorFileOperation.Size = new System.Drawing.Size(1250, 386);
+            this.editorFileOperation.TabIndex = 1;
+            //
+            // tabRelease
+            //
+            this.tabRelease.Controls.Add(this.dgvRestore);
+            this.tabRelease.Controls.Add(this.btnRestore);
+            this.tabRelease.Controls.Add(this.btnFinalize);
+            this.tabRelease.Controls.Add(this.lblRestore);
+            this.tabRelease.Controls.Add(this.editorRelease);
+            this.tabRelease.Location = new System.Drawing.Point(4, 22);
+            this.tabRelease.Name = "tabRelease";
+            this.tabRelease.Size = new System.Drawing.Size(1250, 414);
+            this.tabRelease.TabIndex = 1;
+            this.tabRelease.Text = "リリース";
+            this.tabRelease.UseVisualStyleBackColor = true;
+            //
+            // editorRelease
+            //
+            this.editorRelease.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left)
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.editorRelease.Location = new System.Drawing.Point(0, 0);
+            this.editorRelease.Name = "editorRelease";
+            this.editorRelease.Size = new System.Drawing.Size(1250, 226);
+            this.editorRelease.TabIndex = 0;
+            //
+            // lblRestore
+            //
+            this.lblRestore.AutoSize = true;
+            this.lblRestore.Location = new System.Drawing.Point(8, 234);
+            this.lblRestore.Name = "lblRestore";
+            this.lblRestore.Size = new System.Drawing.Size(0, 12);
+            this.lblRestore.TabIndex = 1;
+            //
+            // btnRestore
+            //
+            this.btnRestore.Location = new System.Drawing.Point(8, 252);
+            this.btnRestore.Name = "btnRestore";
+            this.btnRestore.Size = new System.Drawing.Size(240, 24);
+            this.btnRestore.TabIndex = 2;
+            this.btnRestore.Text = "いちばん新しいリリースを取り消す";
+            this.btnRestore.UseVisualStyleBackColor = true;
+            //
+            // btnFinalize（すべて確定。バックアップを消して、もう取り消さないことにする）
+            // 「取り消す」と押し間違えないよう、右端に離し、文字を赤くする（元に戻せない操作なので）
+            //
+            this.btnFinalize.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
+            this.btnFinalize.ForeColor = System.Drawing.Color.DarkRed;
+            this.btnFinalize.Location = new System.Drawing.Point(1002, 252);
+            this.btnFinalize.Name = "btnFinalize";
+            this.btnFinalize.Size = new System.Drawing.Size(240, 24);
+            this.btnFinalize.TabIndex = 4;
+            this.btnFinalize.Text = "すべて確定（バックアップを消す）";
+            this.btnFinalize.UseVisualStyleBackColor = true;
+            //
+            // dgvRestore（取り消しの履歴。新しいものが上。見るだけで、編集はできない）
+            //
+            this.dgvRestore.AllowUserToAddRows = false;
+            this.dgvRestore.AllowUserToDeleteRows = false;
+            this.dgvRestore.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom)
+            | System.Windows.Forms.AnchorStyles.Left)
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.dgvRestore.ColumnHeadersHeightSizeMode = System.Windows.Forms.DataGridViewColumnHeadersHeightSizeMode.AutoSize;
+            this.dgvRestore.Location = new System.Drawing.Point(6, 282);
+            this.dgvRestore.Name = "dgvRestore";
+            this.dgvRestore.ReadOnly = true;
+            this.dgvRestore.RowHeadersVisible = false;
+            this.dgvRestore.AllowUserToResizeRows = false;
+            this.dgvRestore.SelectionMode = System.Windows.Forms.DataGridViewSelectionMode.FullRowSelect;
+            this.dgvRestore.RowTemplate.Height = 21;
+            this.dgvRestore.Size = new System.Drawing.Size(1236, 126);
+            this.dgvRestore.TabIndex = 3;
+            //
             // txtLog
-            // 
-            this.txtLog.Location = new System.Drawing.Point(12, 372);
+            //
+            this.txtLog.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left)
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.txtLog.Location = new System.Drawing.Point(12, 484);
             this.txtLog.Multiline = true;
             this.txtLog.Name = "txtLog";
             this.txtLog.ReadOnly = true;
             this.txtLog.ScrollBars = System.Windows.Forms.ScrollBars.Vertical;
-            this.txtLog.Size = new System.Drawing.Size(1244, 150);
-            this.txtLog.TabIndex = 2;
-            // 
-            // btnSave
-            // 
-            this.btnSave.Location = new System.Drawing.Point(176, 20);
-            this.btnSave.Name = "btnSave";
-            this.btnSave.Size = new System.Drawing.Size(86, 24);
-            this.btnSave.TabIndex = 3;
-            this.btnSave.Text = "上書き保存";
-            this.btnSave.UseVisualStyleBackColor = true;
-            // 
-            // btnSaveAs
-            // 
-            this.btnSaveAs.Location = new System.Drawing.Point(268, 20);
-            this.btnSaveAs.Name = "btnSaveAs";
-            this.btnSaveAs.Size = new System.Drawing.Size(110, 24);
-            this.btnSaveAs.TabIndex = 4;
-            this.btnSaveAs.Text = "名前を付けて保存";
-            this.btnSaveAs.UseVisualStyleBackColor = true;
-            //
-            // chkAutoRun
-            //
-            this.chkAutoRun.AutoSize = true;
-            this.chkAutoRun.Location = new System.Drawing.Point(400, 24);
-            this.chkAutoRun.Name = "chkAutoRun";
-            this.chkAutoRun.Size = new System.Drawing.Size(72, 16);
-            this.chkAutoRun.TabIndex = 5;
-            this.chkAutoRun.Text = "自動処理";
-            this.chkAutoRun.UseVisualStyleBackColor = true;
-            // 
-            // cmbProfiles
-            // 
-            this.cmbProfiles.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
-            this.cmbProfiles.FormattingEnabled = true;
-            this.cmbProfiles.Location = new System.Drawing.Point(490, 22);
-            this.cmbProfiles.Name = "cmbProfiles";
-            this.cmbProfiles.Size = new System.Drawing.Size(200, 20);
-            this.cmbProfiles.TabIndex = 6;
-            //
-            // pnlUnsaved（未保存のままプロファイルを切り替えようとしたときに出す帯。ふだんは隠しておく）
-            //
-            this.pnlUnsaved.BackColor = System.Drawing.Color.LightYellow;
-            this.pnlUnsaved.BorderStyle = System.Windows.Forms.BorderStyle.FixedSingle;
-            this.pnlUnsaved.Controls.Add(this.btnCancelLoad);
-            this.pnlUnsaved.Controls.Add(this.btnDiscardAndLoad);
-            this.pnlUnsaved.Controls.Add(this.lblUnsaved);
-            this.pnlUnsaved.Location = new System.Drawing.Point(12, 50);
-            this.pnlUnsaved.Name = "pnlUnsaved";
-            this.pnlUnsaved.Size = new System.Drawing.Size(1244, 30);
-            this.pnlUnsaved.TabIndex = 7;
-            this.pnlUnsaved.Visible = false;
-            //
-            // lblUnsaved
-            //
-            this.lblUnsaved.AutoSize = true;
-            this.lblUnsaved.Location = new System.Drawing.Point(8, 8);
-            this.lblUnsaved.Name = "lblUnsaved";
-            this.lblUnsaved.Size = new System.Drawing.Size(0, 12);
-            this.lblUnsaved.TabIndex = 0;
-            //
-            // btnDiscardAndLoad
-            //
-            this.btnDiscardAndLoad.Location = new System.Drawing.Point(1006, 2);
-            this.btnDiscardAndLoad.Name = "btnDiscardAndLoad";
-            this.btnDiscardAndLoad.Size = new System.Drawing.Size(130, 24);
-            this.btnDiscardAndLoad.TabIndex = 1;
-            this.btnDiscardAndLoad.Text = "破棄して読み込む";
-            this.btnDiscardAndLoad.UseVisualStyleBackColor = true;
-            //
-            // btnCancelLoad
-            //
-            this.btnCancelLoad.Location = new System.Drawing.Point(1142, 2);
-            this.btnCancelLoad.Name = "btnCancelLoad";
-            this.btnCancelLoad.Size = new System.Drawing.Size(90, 24);
-            this.btnCancelLoad.TabIndex = 2;
-            this.btnCancelLoad.Text = "キャンセル";
-            this.btnCancelLoad.UseVisualStyleBackColor = true;
+            this.txtLog.Size = new System.Drawing.Size(1258, 150);
+            this.txtLog.TabIndex = 3;
             //
             // Form1
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 12F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(1282, 537);
+            this.ClientSize = new System.Drawing.Size(1282, 646);
+            this.Controls.Add(this.txtLog);
+            this.Controls.Add(this.tabMain);
             this.Controls.Add(this.lblProgress);
             this.Controls.Add(this.btnStop);
-            this.Controls.Add(this.pnlUnsaved);
-            this.Controls.Add(this.cmbProfiles);
-            this.Controls.Add(this.chkAutoRun);
-            this.Controls.Add(this.btnSaveAs);
-            this.Controls.Add(this.btnSave);
-            this.Controls.Add(this.txtLog);
-            this.Controls.Add(this.dgvTasks);
-            this.Controls.Add(this.btnExecuteAll);
             this.Name = "Form1";
             this.Text = "Form1";
-            ((System.ComponentModel.ISupportInitialize)(this.dgvTasks)).EndInit();
-            this.pnlUnsaved.ResumeLayout(false);
-            this.pnlUnsaved.PerformLayout();
+            this.tabMain.ResumeLayout(false);
+            this.tabFileOperation.ResumeLayout(false);
+            this.tabFileOperation.PerformLayout();
+            this.tabRelease.ResumeLayout(false);
+            this.tabRelease.PerformLayout();
+            ((System.ComponentModel.ISupportInitialize)(this.dgvRestore)).EndInit();
             this.ResumeLayout(false);
             this.PerformLayout();
 
@@ -193,19 +214,18 @@
 
         #endregion
 
-        private System.Windows.Forms.Button btnExecuteAll;
         private System.Windows.Forms.Button btnStop;
         private System.Windows.Forms.Label lblProgress;
-        private System.Windows.Forms.DataGridView dgvTasks;
-        private System.Windows.Forms.TextBox txtLog;
-        private System.Windows.Forms.Button btnSave;
-        private System.Windows.Forms.Button btnSaveAs;
+        private System.Windows.Forms.TabControl tabMain;
+        private System.Windows.Forms.TabPage tabFileOperation;
         private System.Windows.Forms.CheckBox chkAutoRun;
-        private System.Windows.Forms.ComboBox cmbProfiles;
-        private System.Windows.Forms.Panel pnlUnsaved;
-        private System.Windows.Forms.Label lblUnsaved;
-        private System.Windows.Forms.Button btnDiscardAndLoad;
-        private System.Windows.Forms.Button btnCancelLoad;
+        private PlanEditor editorFileOperation;
+        private System.Windows.Forms.TabPage tabRelease;
+        private PlanEditor editorRelease;
+        private System.Windows.Forms.Label lblRestore;
+        private System.Windows.Forms.Button btnRestore;
+        private System.Windows.Forms.Button btnFinalize;
+        private System.Windows.Forms.DataGridView dgvRestore;
+        private System.Windows.Forms.TextBox txtLog;
     }
 }
-

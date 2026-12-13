@@ -74,6 +74,16 @@
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>
     <Compile Include="LogFiles.cs" />
+    <Compile Include="PlanEditor.cs">
+      <SubType>UserControl</SubType>
+    </Compile>
+    <Compile Include="PlanEditor.Designer.cs">
+      <DependentUpon>PlanEditor.cs</DependentUpon>
+    </Compile>
+    <Compile Include="LeftFilesDialog.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="PlanRunner.cs" />
     <Compile Include="Messages.cs" />
     <Compile Include="Program.cs" />
     <Compile Include="RestorePlan.cs" />

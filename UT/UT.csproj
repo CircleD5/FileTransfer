@@ -128,6 +128,7 @@
     <Compile Include="BackupRestoreTests.cs" />
     <Compile Include="RestorePlanTests.cs" />
     <Compile Include="AvoidTests.cs" />
+    <Compile Include="RealFileSystemTests.cs" />
     <Compile Include="DiskFullTests.cs" />
     <Compile Include="StartupTests.cs" />
     <Compile Include="StopTests.cs" />
@@ -138,6 +139,7 @@
     <Compile Include="Helpers\DiskFullFileSystem.cs" />
     <Compile Include="Helpers\TempConfigFiles.cs" />
     <Compile Include="LogFilesTests.cs" />
+    <Compile Include="PlanRunnerTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="TransferTaskTests.cs" />
     <Compile Include="UiTests.cs" />

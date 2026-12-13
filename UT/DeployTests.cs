@@ -10,7 +10,7 @@ using FileTransfer2;
 namespace UT
 {
     /// <summary>
-    /// 「配置」（退避して入れ替え）と、その取り消し（復元）のテスト。
+    /// 「配置」（バックアップして入れ替え）と、その取り消し（取り消し）のテスト。
     /// 何度実行しても結果が同じになる（冪等）こと、残すもの（deploy_keep.txt）と触らない場所（forbidden_paths.txt）の扱い、
     /// 途中で止まったときに安全なことを確かめる。
     /// </summary>
@@ -28,7 +28,7 @@ namespace UT
         private readonly MockFileSystem _fs;
         private AppConfig _config;
         private FileTransferEngine _engine;
-        private readonly string _backup;   // この配置の退避
+        private readonly string _backup;   // この配置のバックアップ
 
         public DeployTests()
         {
@@ -96,7 +96,7 @@ namespace UT
         }
 
         [Fact]
-        public void 配置_退避には_触らない場所以外がすべてコピーされる()
+        public void 配置_バックアップには_触らない場所以外がすべてコピーされる()
         {
             Deploy();
 
@@ -185,11 +185,11 @@ namespace UT
             Deploy();
 
             Assert.Equal("配置後のログ", Read($@"{Target}\Logs\b.log"));
-            Assert.Equal("old exe", Read($@"{_backup}\App.exe")); // 退避が新版で上書きされない
+            Assert.Equal("old exe", Read($@"{_backup}\App.exe")); // バックアップが新版で上書きされない
         }
 
         [Fact]
-        public void 配置_新版を置く途中で止まった後の再実行_旧版の退避は守られ_置き直す()
+        public void 配置_新版を置く途中で止まった後の再実行_旧版のバックアップは守られ_置き直す()
         {
             // 前回、退避まで済んで、新版を置く途中で止まった状態を作る（残すものはその場にある）
             _fs.AddFile($@"{_backup}\App.exe", new MockFileData("old exe"));
@@ -207,9 +207,9 @@ namespace UT
         }
 
         [Fact]
-        public void 配置_退避のコピーが途中で止まっていた場合_やり直して本番は消えない()
+        public void 配置_バックアップのコピーが途中で止まっていた場合_やり直して本番は消えない()
         {
-            // 前回、退避のコピー（.tmp）の途中で止まった状態。正式な退避フォルダはまだない
+            // 前回、バックアップのコピー（.tmp）の途中で止まった状態。正式な退避フォルダはまだない
             _fs.AddFile($@"{_backup}.tmp\App.exe", new MockFileData("コピーしかけ"));
 
             Deploy();
@@ -232,7 +232,7 @@ namespace UT
             // 文言の1行目（「変更できないファイルがあるため…」）と、どのファイルかが出る
             Assert.StartsWith(_config.Msg.Transfer.CannotModify.Split('\n')[0], ex.Message);
             Assert.Contains($@"{Target}\old.dll", ex.Message);
-            Assert.Equal("old exe", Read($@"{_backup}\App.exe")); // 退避はできている
+            Assert.Equal("old exe", Read($@"{_backup}\App.exe")); // バックアップはできている
             Assert.Equal("old exe", Read($@"{Target}\App.exe"));  // 本番は変わっていない
             Assert.False(_fs.File.Exists(_backup + ".done"));
 
@@ -259,10 +259,161 @@ namespace UT
 
         #endregion
 
-        #region 配置の取り消し（復元）
+        #region 確定（バックアップを消す）
+
+        private bool FinalizeRow() => _engine.ProcessRow(TransferAction.Finalize, FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Target,
+            TransferMode.FinalizeBackup, false, 1);
 
         [Fact]
-        public void 取り消し_旧版と退避したものは配置前に戻り_触らない場所はそのまま()
+        public void 確定_バックアップは消え_適用済みの印と本番はそのまま()
+        {
+            Deploy();
+
+            Assert.True(FinalizeRow());
+
+            Assert.False(_fs.Directory.Exists(_backup));
+            Assert.False(_fs.Directory.Exists(_backup + ".deleting"));
+            Assert.True(_fs.File.Exists(_backup + ".done"));                 // 状態 D：確定済み
+            Assert.Equal("new exe", Read($@"{Target}\App.exe"));             // 本番には触らない
+            Assert.Equal("本番のランタイム", Read($@"{Target}\Runtime\big.bin"));
+        }
+
+        [Fact]
+        public void 確定した後は_配置も取り消しも何もしない()
+        {
+            Deploy();
+            FinalizeRow();
+            _fs.AddFile($@"{Target}\Logs\after.log", new MockFileData("確定した後のログ"));
+
+            // 配置：適用済みの印が残っているので、本番をもう一度入れ替えない
+            Assert.False(_engine.ProcessRow(TransferAction.Deploy, Release, Target, TransferMode.DeployReplace, false, 1));
+            // 取り消し：バックアップがないので、何もしない
+            Assert.False(_engine.ProcessRow(TransferAction.Restore, FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Target, TransferMode.RestoreReplace, false, 1));
+
+            Assert.Equal("new exe", Read($@"{Target}\App.exe"));
+            Assert.Equal("確定した後のログ", Read($@"{Target}\Logs\after.log"));
+            Assert.False(_fs.Directory.Exists(_backup));
+        }
+
+        [Fact]
+        public void 確定_本番から外れたファイルの置き場所には触らない()
+        {
+            // リリースの後にログが増えてから取り消して（本番から外れたファイルの置き場所 .left ができる）、もう一度配置する
+            Deploy();
+            _fs.AddFile($@"{Target}\Logs\after.log", new MockFileData("リリース後のログ"));
+            Undo();
+            Deploy();
+            string root = Path.GetDirectoryName(_backup);
+            string left = _fs.Directory.GetDirectories(root, Path.GetFileName(_backup) + ".left_*").Single();
+
+            Assert.True(FinalizeRow());
+            Assert.False(_fs.Directory.Exists(_backup));
+            Assert.False(_fs.File.Exists(_backup + ".release"));
+            // 外れたファイルは、取り消しのときに残すか消すかを聞くので、確定では消さない
+            Assert.True(_fs.Directory.Exists(left));
+            Assert.True(_fs.File.Exists(left + FileTransferEngine.LeftFilesSuffix));
+
+            // 消すものがなければ、何もしない
+            Assert.False(FinalizeRow());
+        }
+
+        [Fact]
+        public void 確定_消す途中で落ちて残ったものは_次に触ったときに消える()
+        {
+            Deploy();
+            // 名前を変えた後、消す途中で落ちた状態を作る
+            _fs.Directory.Move(_backup, _backup + ".deleting");
+            _fs.AddFile($@"{_backup}.rolledback_20261213000000.deleting\App.exe", new MockFileData("消しかけ"));
+
+            Assert.False(FinalizeRow()); // バックアップはもうない（確定済み）。残ったものは片付ける
+
+            Assert.Empty(_fs.Directory.GetDirectories(Path.GetDirectoryName(_backup), "*.deleting"));
+            Assert.True(_fs.File.Exists(_backup + ".done"));
+        }
+
+        #endregion
+
+        #region 配置の取り消し
+
+        [Fact]
+        public void 取り消し_新しい版のファイルは_本番から外れたファイルに数えない()
+        {
+            Deploy();
+            _fs.AddFile($@"{Target}\Logs\after.log", new MockFileData("リリース後のログ"));
+
+            Undo();
+
+            // 新しい版の App.exe は数えず、リリースの後に増えたログだけ
+            string left = _fs.Directory.GetDirectories(Path.GetDirectoryName(_backup), Path.GetFileName(_backup) + ".left_*").Single();
+            string[] list = _fs.File.ReadAllLines(left + FileTransferEngine.LeftFilesSuffix);
+            Assert.Equal(new[] { @"add	Logs\after.log" }, list.Skip(1).ToArray());
+            Assert.False(_fs.File.Exists(_backup + ".release")); // 取り消したら、どこから置いたかの印も片付ける
+        }
+
+        [Fact]
+        public void 取り消し_新しい版のフォルダが変わっていたら_見分けられないので数える()
+        {
+            Deploy();
+            _fs.File.WriteAllText($@"{Release}\App.exe", "あとで差し替えた新しい版");
+
+            Undo();
+
+            string left = _fs.Directory.GetDirectories(Path.GetDirectoryName(_backup), Path.GetFileName(_backup) + ".left_*").Single();
+            Assert.Contains(@"modify	App.exe", _fs.File.ReadAllLines(left + FileTransferEngine.LeftFilesSuffix));
+        }
+
+        [Fact]
+        public void 取り消し_続けて2つリリースしても_新しいものから順に取り消せば元の版に戻る()
+        {
+            const string release13 = @"C:\Release\v1.3.0\App";
+            _fs.AddFile($@"{release13}\App.exe", new MockFileData("v1.3.0 exe"));
+            void Deploy13() => _engine.ProcessRow(TransferAction.Deploy, release13, Target, TransferMode.DeployReplace, false, 1);
+            void Undo13() => _engine.ProcessRow(TransferAction.Restore, FileTransferEngine.DeployBackupRoot(_config, "v1.3.0"), Target, TransferMode.RestoreReplace, false, 1);
+
+            Deploy();
+            Deploy13();
+            Assert.Equal("v1.3.0 exe", Read($@"{Target}\App.exe"));
+
+            Undo13();
+            Assert.Equal("new exe", Read($@"{Target}\App.exe"));  // v1.2.0 に戻る
+            Undo();
+            Assert.Equal("old exe", Read($@"{Target}\App.exe"));  // 元の版に戻る
+            Assert.Equal("新版にはないファイル", Read($@"{Target}\old.dll"));
+        }
+
+        [Fact]
+        public void 取り消した後に同じ版をもう一度配置すると_バックアップを取り直す()
+        {
+            Deploy();
+            Undo();
+            Assert.False(_fs.Directory.Exists(_backup));
+            Assert.False(_fs.File.Exists(_backup + ".done"));
+
+            // 取り消した後に旧版で運用している間に、ログが増えた
+            _fs.AddFile($@"{Target}\Logs\between.log", new MockFileData("取り消した後のログ"));
+            Deploy();
+            Assert.Equal("取り消した後のログ", Read($@"{_backup}\Logs\between.log"));
+
+            // もう一度取り消しても、取り消した後に増えたログは失われない
+            Undo();
+            Assert.Equal("取り消した後のログ", Read($@"{Target}\Logs\between.log"));
+            Assert.Equal("old exe", Read($@"{Target}\App.exe"));
+        }
+
+        [Fact]
+        public void 配置_片付けの途中で落ちて残ったものは消してから配置する()
+        {
+            _fs.AddFile($@"{_backup}.deleting\App.exe", new MockFileData("片付けの途中"));
+
+            Deploy();
+
+            Assert.False(_fs.Directory.Exists(_backup + ".deleting"));
+            Assert.Equal("old exe", Read($@"{_backup}\App.exe"));
+            Assert.Equal("new exe", Read($@"{Target}\App.exe"));
+        }
+
+        [Fact]
+        public void 取り消し_旧版とバックアップしたものは配置前に戻り_触らない場所はそのまま()
         {
             Deploy();
             // リリース後に、ログが増え、ランタイムも更新された
@@ -273,12 +424,13 @@ namespace UT
 
             Assert.Equal("old exe", Read($@"{Target}\App.exe"));
             Assert.Equal("新版にはないファイル", Read($@"{Target}\old.dll"));
-            Assert.False(_fs.File.Exists($@"{Target}\Logs\after.log"));                     // 退避したものは配置前の状態に戻る
+            Assert.False(_fs.File.Exists($@"{Target}\Logs\after.log"));                     // バックアップしたものは配置前の状態に戻る
             Assert.Equal("リリース後に更新したランタイム", Read($@"{Target}\Runtime\big.bin")); // 触らない場所はそのまま
-            // 戻す直前の状態は rolledback に残る（触らない場所は入らない）
-            string rolledBack = _fs.Directory.GetDirectories(Path.GetDirectoryName(_backup), Path.GetFileName(_backup) + ".rolledback_*").Single();
-            Assert.Equal("リリース後のログ", Read($@"{rolledBack}\Logs\after.log"));
-            Assert.False(_fs.Directory.Exists($@"{rolledBack}\Runtime"));
+            // 本番から外れたファイルは、元のパスの形で残る（触らない場所は入らない）
+            string left = _fs.Directory.GetDirectories(Path.GetDirectoryName(_backup), Path.GetFileName(_backup) + ".left_*").Single();
+            string place = Path.Combine(left, FileTransferEngine.OriginalPathFolder(Target));
+            Assert.Equal("リリース後のログ", Read($@"{place}\Logs\after.log"));
+            Assert.False(_fs.Directory.Exists($@"{place}\Runtime"));
         }
 
         [Fact]
@@ -291,7 +443,7 @@ namespace UT
             Assert.Throws<TransferException>(() => Undo());
 
             Assert.Equal("new exe", Read($@"{Target}\App.exe"));
-            // 戻す直前の状態の退避は、先にできている
+            // 戻す直前の状態のバックアップは、先にできている
             Assert.Single(_fs.Directory.GetDirectories(Path.GetDirectoryName(_backup), Path.GetFileName(_backup) + ".rolledback_*"));
 
             locked.AllowedFileShare = FileShare.ReadWrite | FileShare.Delete;
@@ -319,7 +471,7 @@ namespace UT
         [Theory]
         [InlineData(@"C:\App", @"D:\App")]                        // 親フォルダがドライブ直下で、リリース番号がない
         [InlineData(@"C:\Release\v1.2.0\App\App.exe", @"D:\App")] // 転送元がファイル
-        [InlineData(@"D:\App\Release\v1\App", @"D:\App")]          // 転送元が配置先の中にある（退避すると一緒に動いてしまう）
+        [InlineData(@"D:\App\Release\v1\App", @"D:\App")]          // 転送元が配置先の中にある（バックアップすると一緒に動いてしまう）
         public void 配置_転送元が正しくない場合_何もせずエラーになる(string source, string target)
         {
             _fs.AddFile(@"C:\App\x.txt", new MockFileData("x"));
@@ -334,7 +486,7 @@ namespace UT
         [Fact]
         public void 配置_新版に長すぎるパスがある場合_エラーになり本番はそのまま()
         {
-            // 新版は、あとで復元するときに「戻す直前の状態」として退避される。そのときに長さで止まると切り戻せないので、配置の時点で止める
+            // 新版は、あとで取り消すときに「戻す直前の状態」としてバックアップされる。そのときに長さで止まると切り戻せないので、配置の時点で止める
             string longestRoot = _backup + ".rolledback_yyyyMMddHHmmss_99";
             string relative = new string('a', 100) + "\\" + new string('b', 260 - (longestRoot.Length + 1) - 101);
             _fs.AddFile(Path.Combine(Release, relative), new MockFileData("深いファイル"));
@@ -349,7 +501,7 @@ namespace UT
         [Fact]
         public void 配置_触らない場所はパスの長さの計算に入れない()
         {
-            // 触らない Runtime の中に深いパスがあっても、退避されないので問題にしない
+            // 触らない Runtime の中に深いパスがあっても、バックアップされないので問題にしない
             string longestRoot = _backup + ".rolledback_yyyyMMddHHmmss_99";
             string relative = @"Runtime\" + new string('a', 100) + "\\" + new string('b', 300 - (longestRoot.Length + 1) - 109);
             _fs.AddFile(Path.Combine(Target, relative), new MockFileData("深いファイル"));

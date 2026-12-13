@@ -289,8 +289,9 @@ namespace UT
             file.Setup(f => f.Copy(@"C:\SrcDir\a.txt", It.IsAny<string>(), true)).Throws(new IOException("Copy Error"));
             var dir = new Mock<IDirectory>();
             dir.Setup(d => d.Exists(@"C:\SrcDir")).Returns(true);
-            dir.Setup(d => d.GetDirectories(@"C:\SrcDir", "*", SearchOption.AllDirectories)).Returns(new string[0]);
-            dir.Setup(d => d.GetFiles(@"C:\SrcDir", "*", SearchOption.AllDirectories)).Returns(new[] { @"C:\SrcDir\a.txt", @"C:\SrcDir\b.txt" });
+            // エンジンはフォルダを1階層ずつたどる（リンクの中に入らないため）
+            dir.Setup(d => d.GetDirectories(@"C:\SrcDir")).Returns(new string[0]);
+            dir.Setup(d => d.GetFiles(@"C:\SrcDir")).Returns(new[] { @"C:\SrcDir\a.txt", @"C:\SrcDir\b.txt" });
 
             Assert.Throws<IOException>(() =>
                 CreateEngine(CreateMockFs(file, dir)).ProcessRow(TransferAction.Copy, @"C:\SrcDir", @"D:\DestDir", TransferMode.FolderAsIs, false, 1));

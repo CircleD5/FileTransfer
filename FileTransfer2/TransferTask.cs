@@ -4,18 +4,42 @@ using System.Linq;
 namespace FileTransfer2
 {
     /// <summary>
+    /// 計画（一覧・プロファイル）の種類。種類ごとに、使える処理種別とプロファイルの置き場所が決まっている。
+    /// 混ぜると戻せない計画ができてしまうので、画面でもタブを分け、1つの計画には1つの種類の処理しか入れない。
+    /// </summary>
+    public enum PlanKind
+    {
+        /// <summary>ファイル操作（コピー・移動・削除）。「ファイル操作」タブと自動処理</summary>
+        FileOperation,
+        /// <summary>リリース（配置・バックアップ）。「リリース」タブ。実行すると取り消し用の計画が自動で作られる</summary>
+        Release,
+        /// <summary>取り消し用の計画（取り消しだけ）。アプリが作り、「リリース」タブの「取り消す」で実行する（画面では編集できない）</summary>
+        Restore,
+        /// <summary>確定（バックアップを消す）。「すべて確定」で、取り消し用の計画からアプリが作って実行する（保存はしない）</summary>
+        Finalize,
+    }
+
+    /// <summary>
     /// 処理1件分の内容。画面の1行、TSV ファイルの1行に対応する。
     /// </summary>
     public class TransferTask
     {
-        // 画面のプルダウンに出す選択肢（並び順もこのとおり）
-        public static readonly TransferAction[] Actions =
-        {
-            TransferAction.Copy, TransferAction.Move, TransferAction.Delete,
-            TransferAction.Deploy, TransferAction.Backup, TransferAction.Restore,
-        };
         public static readonly TransferMode[] TransferModes = { TransferMode.FolderAsIs, TransferMode.ExtractContents };
         public static readonly TransferMode[] DeleteModes = { TransferMode.DeleteAll, TransferMode.DeleteKeepParent, TransferMode.DeleteFilesOnly };
+
+        /// <summary>
+        /// 計画の種類ごとに使える処理種別（画面のプルダウンの選択肢。並び順もこのとおり）。
+        /// </summary>
+        public static TransferAction[] ActionsFor(PlanKind kind)
+        {
+            switch (kind)
+            {
+                case PlanKind.FileOperation: return new[] { TransferAction.Copy, TransferAction.Move, TransferAction.Delete };
+                case PlanKind.Release: return new[] { TransferAction.Deploy, TransferAction.Backup };
+                case PlanKind.Finalize: return new[] { TransferAction.Finalize };
+                default: return new[] { TransferAction.Restore };
+            }
+        }
 
         /// <summary>
         /// 処理種別ごとに選べるモード。
@@ -28,16 +52,17 @@ namespace FileTransfer2
                 case TransferAction.Deploy: return new[] { TransferMode.DeployReplace };
                 case TransferAction.Backup: return new[] { TransferMode.BackupCopy };
                 case TransferAction.Restore: return new[] { TransferMode.RestoreReplace };
+                case TransferAction.Finalize: return new[] { TransferMode.FinalizeBackup };
                 default: return TransferModes;
             }
         }
 
         /// <summary>
-        /// リリース用の処理（配置・退避・復元）かどうか。退避の場所を決まった名前で管理するので、日付付与は使わない。
+        /// リリース用の処理（配置・バックアップ・取り消し）かどうか。バックアップの場所を決まった名前で管理するので、日付付与は使わない。
         /// </summary>
         public static bool IsReleaseAction(TransferAction action)
         {
-            return action == TransferAction.Deploy || action == TransferAction.Backup || action == TransferAction.Restore;
+            return action == TransferAction.Deploy || action == TransferAction.Backup || action == TransferAction.Restore || action == TransferAction.Finalize;
         }
 
         /// <summary>処理種別</summary>
@@ -54,14 +79,34 @@ namespace FileTransfer2
         /// <summary>
         /// 入力内容に問題があればエラーの文言を、問題なければ null を返す。
         /// </summary>
-        public string Validate(AppConfig config)
+        /// <param name="kind">この行が入っている計画の種類（ほかの種類の処理種別は使えない）</param>
+        public string Validate(AppConfig config, PlanKind kind)
         {
-            if (!Actions.Contains(Action)) return config.Msg.Input.ActionInvalid;
-            if (string.IsNullOrWhiteSpace(Source)) return config.Msg.Input.SourceEmpty;
-            if (Action != TransferAction.Delete && string.IsNullOrWhiteSpace(Destination)) return config.Msg.Input.DestEmpty;
+            if (!ActionsFor(kind).Contains(Action))
+            {
+                // 知らない処理種別（TSV の書き間違いなど）か、ほかの種類の計画の処理種別（リリースの計画にコピーなど）
+                if (Action == TransferAction.Unknown) return config.Msg.Input.ActionInvalid;
+                return Messages.Format(config.Msg.Input.ActionNotAllowed, config.Msg.Actions[Action]);
+            }
+            if (string.IsNullOrWhiteSpace(Source)) return EmptyMessage(config.Msg.Input, true);
+            if (Action != TransferAction.Delete && string.IsNullOrWhiteSpace(Destination)) return EmptyMessage(config.Msg.Input, false);
             if (!ModesFor(Action).Contains(Mode)) return config.Msg.Input.ModeInvalid;
             if (IsReleaseAction(Action) && AddDate) return config.Msg.Input.DateNotAllowed;
             return null;
+        }
+
+        /// <summary>
+        /// 転送元・転送先が空のときの知らせ。リリースのタブは列名が役割の名前（新しい版・対象・バックアップ先）なので、それに合わせる。
+        ///   配置：転送元＝新しい版、転送先＝対象
+        ///   バックアップ：転送元＝対象、転送先＝バックアップ先
+        ///   取り消し：転送元＝バックアップ先、転送先＝対象（戻す先）
+        /// </summary>
+        private string EmptyMessage(InputMessages input, bool isSource)
+        {
+            if (Action == TransferAction.Deploy) return isSource ? input.NewVersionEmpty : input.TargetEmpty;
+            if (Action == TransferAction.Backup) return isSource ? input.TargetEmpty : input.BackupLocationEmpty;
+            if (Action == TransferAction.Restore || Action == TransferAction.Finalize) return isSource ? input.BackupLocationEmpty : input.TargetEmpty;
+            return isSource ? input.SourceEmpty : input.DestEmpty;
         }
 
         /// <summary>

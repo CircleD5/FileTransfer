@@ -10,8 +10,8 @@ using FileTransfer2;
 namespace UT
 {
     /// <summary>
-    /// 配置・退避・復元の途中で、ディスクの空き容量が足りなくなったときのテスト。
-    /// どこで止まっても取り返しのつかない状態にならず、容量を空けて再実行するか、復元すれば元に戻せることを確かめる。
+    /// 配置・バックアップ・取り消しの途中で、ディスクの空き容量が足りなくなったときのテスト。
+    /// どこで止まっても取り返しのつかない状態にならず、容量を空けて再実行するか、取り消しすれば元に戻せることを確かめる。
     /// </summary>
     public class DiskFullTests : IDisposable
     {
@@ -25,7 +25,7 @@ namespace UT
         private readonly MockFileSystem _mock;
         private readonly DiskFullFileSystem _fs;
         private readonly FileTransferEngine _engine;
-        private readonly string _backup; // 配置の退避
+        private readonly string _backup; // 配置のバックアップ
 
         public DiskFullTests()
         {
@@ -35,7 +35,7 @@ namespace UT
             {
                 { $@"{Release}\App.exe", new MockFileData("new exe") },
                 { $@"{Release}\settings.config", new MockFileData("初期設定") },
-                // 本番：入れ替えるもの2つと、残すもの2つ（退避ではこの4つがコピーされる）
+                // 本番：入れ替えるもの2つと、残すもの2つ（バックアップではこの4つがコピーされる）
                 { $@"{Target}\App.exe", new MockFileData("old exe") },
                 { $@"{Target}\old.dll", new MockFileData("新版にはないファイル") },
                 { $@"{Target}\settings.config", new MockFileData("本番の設定") },
@@ -51,7 +51,7 @@ namespace UT
         public void Dispose() => _configFiles.Dispose();
 
         private void Deploy() => _engine.ProcessRow(TransferAction.Deploy, Release, Target, TransferMode.DeployReplace, false, 1);
-        private void Undo() => _engine.ProcessRow(TransferAction.Restore, FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Target, TransferMode.RestoreReplace, false, 1);
+        private bool Undo() => _engine.ProcessRow(TransferAction.Restore, FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Target, TransferMode.RestoreReplace, false, 1);
         private string Read(string path) => _mock.File.ReadAllText(path);
 
         /// <summary>本番が配置の前の状態（旧版）のままか</summary>
@@ -66,14 +66,14 @@ namespace UT
         #region 配置
 
         [Fact]
-        public void 配置_退避のコピー中に容量不足_本番は変わらず_空けて再実行すれば配置できる()
+        public void 配置_バックアップのコピー中に容量不足_本番は変わらず_空けて再実行すれば配置できる()
         {
-            _fs.FailAfterCopies(2); // 退避の4つのうち、2つ目まででいっぱいになる
+            _fs.FailAfterCopies(2); // バックアップの4つのうち、2つ目まででいっぱいになる
 
             Assert.Throws<IOException>(() => Deploy());
 
             AssertOldVersion();                                   // 本番は変わっていない
-            Assert.False(_mock.Directory.Exists(_backup));        // 正式な退避はできていない（.tmp だけ）
+            Assert.False(_mock.Directory.Exists(_backup));        // 正式なバックアップはできていない（.tmp だけ）
             Assert.False(_mock.File.Exists(_backup + ".done"));
 
             _fs.FreeUp();
@@ -85,13 +85,13 @@ namespace UT
         }
 
         [Fact]
-        public void 配置_新しい版を置く途中で容量不足_退避はそろっていて_空けて再実行すれば配置できる()
+        public void 配置_新しい版を置く途中で容量不足_バックアップはそろっていて_空けて再実行すれば配置できる()
         {
-            _fs.FailAfterCopies(4); // 退避（4つ）は終わり、新しい版を置くところでいっぱいになる
+            _fs.FailAfterCopies(4); // バックアップ（4つ）は終わり、新しい版を置くところでいっぱいになる
 
             Assert.Throws<IOException>(() => Deploy());
 
-            // 本番は入れ替えの途中（旧版は消え、新版はまだない）。ただし退避はそろっていて、残すものもその場にある
+            // 本番は入れ替えの途中（旧版は消え、新版はまだない）。ただしバックアップはそろっていて、残すものもその場にある
             Assert.False(_mock.File.Exists($@"{Target}\App.exe"));
             Assert.Equal("本番の設定", Read($@"{Target}\settings.config"));
             Assert.Equal("old exe", Read($@"{_backup}\App.exe"));
@@ -107,30 +107,29 @@ namespace UT
         }
 
         [Fact]
-        public void 配置_退避のコピー中に止まった後に誤って復元しても_戻す元がないエラーになり何も変わらない()
+        public void 配置_バックアップのコピー中に止まった後に取り消しても_何も変わらない()
         {
             _fs.FailAfterCopies(2);
             Assert.Throws<IOException>(() => Deploy());
             _fs.FreeUp();
 
-            // 正式な退避はまだない（.tmp だけ）ので、中途半端な退避から戻すことはない
-            var ex = Assert.Throws<TransferException>(() => Undo());
+            // 正式なバックアップはまだない（.tmp だけ）ので、中途半端なバックアップから戻すことはない（取り消し済みとして何もしない）
+            Assert.False(Undo());
 
-            Assert.Equal(Messages.Format(_config.Msg.Transfer.RestoreNoBackup, _backup), ex.Message);
             AssertOldVersion();
         }
 
         [Fact]
-        public void リリース用の計画が退避の途中で止まった後に_復元用の計画を実行しても_何も変わらない()
+        public void リリース用の計画がバックアップの途中で止まった後に_取り消し用の計画を実行しても_何も変わらない()
         {
-            // リリース用：1. 業務データを退避 → 2. 配置。1行目の退避のコピー中に容量不足で止まる（2行目は実行されない）
+            // リリース用：1. 業務データをバックアップ → 2. 配置。1行目のバックアップのコピー中に容量不足で止まる（2行目は実行されない）
             _fs.FailAfterCopies(1);
             Assert.Throws<IOException>(() => _engine.ProcessRow(TransferAction.Backup, Data, DataBackupRoot, TransferMode.BackupCopy, false, 1));
             _fs.FreeUp();
 
-            // 復元用（逆の順番）：1. 配置を戻す → 2. 業務データを戻す。どちらも戻す元の退避がないので、何も変えずにエラーになる
-            Assert.Throws<TransferException>(() => Undo());
-            Assert.Throws<TransferException>(() => _engine.ProcessRow(TransferAction.Restore, DataBackupRoot, Data, TransferMode.RestoreReplace, false, 2));
+            // 取り消し用（逆の順番）：1. 配置を戻す → 2. 業務データを戻す。どちらもバックアップがないので、何もしない
+            Assert.False(Undo());
+            Assert.False(_engine.ProcessRow(TransferAction.Restore, DataBackupRoot, Data, TransferMode.RestoreReplace, false, 2));
 
             AssertOldVersion();
             Assert.Equal("リリース前", Read($@"{Data}\data.txt"));
@@ -138,7 +137,7 @@ namespace UT
         }
 
         [Fact]
-        public void 配置_新しい版を置く途中で容量不足_復元すれば配置の前に戻る()
+        public void 配置_新しい版を置く途中で容量不足_取り消せば配置の前に戻る()
         {
             _fs.FailAfterCopies(4);
             Assert.Throws<IOException>(() => Deploy());
@@ -149,12 +148,35 @@ namespace UT
             AssertOldVersion();
         }
 
+        [Fact]
+        public void 配置し直しで適用済みの印を書く直前に落ちても_配置と取り消しの両方ができる()
+        {
+            // 配置 → 取り消し（バックアップは片付く）→ もう一度配置して、最後の「適用済み」の印を書くところで落ちる
+            Deploy();
+            Undo();
+            _fs.FailWritesTo(".done");
+            Assert.Throws<IOException>(() => Deploy());
+            _fs.FreeUp();
+
+            // バックアップは取り直してあり、適用済みの印はない（状態 B：バックアップだけ）
+            Assert.Equal("old exe", Read($@"{_backup}\App.exe"));
+            Assert.False(_mock.File.Exists(_backup + ".done"));
+            // 配置の履歴は、印より先に書くので抜けない
+            Assert.Equal(2, _mock.File.ReadAllLines(Path.Combine(_config.LogDir, FileTransferEngine.DeployHistoryFile)).Length);
+
+            // そのため、取り消しも配置も「何もしない」で止まらずに実行できる
+            Undo();
+            AssertOldVersion();
+            Deploy();
+            Assert.Equal("new exe", Read($@"{Target}\App.exe"));
+        }
+
         #endregion
 
-        #region 復元
+        #region 取り消し
 
         [Fact]
-        public void 復元_戻す直前の状態のコピー中に容量不足_本番は変わらず_空けて再実行すれば戻せる()
+        public void 取り消し_戻す直前の状態のコピー中に容量不足_本番は変わらず_空けて再実行すれば戻せる()
         {
             Deploy();
             _mock.AddFile($@"{Target}\Logs\after.log", new MockFileData("リリース後のログ"));
@@ -172,15 +194,15 @@ namespace UT
         }
 
         [Fact]
-        public void 復元_戻す途中で容量不足_退避も戻す直前の状態も残っていて_空けて再実行すれば戻せる()
+        public void 取り消し_戻す途中で容量不足_退避も戻す直前の状態も残っていて_空けて再実行すれば戻せる()
         {
             Deploy();
             _mock.AddFile($@"{Target}\Logs\after.log", new MockFileData("リリース後のログ"));
-            _fs.FailAfterCopies(4); // .rolledback（今の4つ）は終わり、退避を戻すところでいっぱいになる
+            _fs.FailAfterCopies(4); // .rolledback（今の4つ）は終わり、バックアップを戻すところでいっぱいになる
 
             Assert.Throws<IOException>(() => Undo());
 
-            // 本番は戻す途中。ただし、退避（配置の前の状態）も、戻す直前の状態（リリース後のログを含む）も残っている
+            // 本番は戻す途中。ただし、バックアップ（配置の前の状態）も、戻す直前の状態（リリース後のログを含む）も残っている
             Assert.Equal("old exe", Read($@"{_backup}\App.exe"));
             string rolledBack = _mock.Directory.GetDirectories(Path.GetDirectoryName(_backup), Path.GetFileName(_backup) + ".rolledback_*").Single();
             Assert.Equal("リリース後のログ", Read($@"{rolledBack}\Logs\after.log"));
@@ -193,10 +215,10 @@ namespace UT
 
         #endregion
 
-        #region 退避
+        #region バックアップ
 
         [Fact]
-        public void 退避_コピー中に容量不足_元は変わらず_空けて再実行すれば退避できる()
+        public void 退避_コピー中に容量不足_元は変わらず_空けて再実行すればバックアップできる()
         {
             string snapshot = Path.Combine(DataBackupRoot, FileTransferEngine.SnapshotName(Data));
             _fs.FailAfterCopies(1);
@@ -204,7 +226,7 @@ namespace UT
             Assert.Throws<IOException>(() => _engine.ProcessRow(TransferAction.Backup, Data, DataBackupRoot, TransferMode.BackupCopy, false, 1));
 
             Assert.Equal("リリース前", Read($@"{Data}\data.txt"));
-            Assert.False(_mock.Directory.Exists(snapshot)); // 「退避済み」と誤解されない
+            Assert.False(_mock.Directory.Exists(snapshot)); // 「バックアップ済み」と誤解されない
 
             _fs.FreeUp();
             _engine.ProcessRow(TransferAction.Backup, Data, DataBackupRoot, TransferMode.BackupCopy, false, 1);

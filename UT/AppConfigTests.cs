@@ -21,7 +21,7 @@ namespace UT
                 Assert.Equal(30000, config.AutoRunIntervalMs);
                 Assert.Equal(0, config.RowDelayMs);
                 Assert.Equal(Path.Combine(temp.Dir, @"AutoRun\Plan"), config.AutoRunPlanDir);
-                Assert.Equal(Path.Combine(temp.Dir, "Profiles"), config.ProfilesDir);
+                Assert.Equal(Path.Combine(temp.Dir, @"Profiles\Release"), config.ReleaseProfilesDir);
                 Assert.Equal(new[] { @"C:\Windows" }, config.ForbiddenPaths);
             }
         }
@@ -56,7 +56,7 @@ namespace UT
         }
 
         [Theory]
-        [InlineData("ProfilesDir")]    // 文字列の項目
+        [InlineData("ReleaseProfilesDir")] // 文字列の項目
         [InlineData("RowDelayMs")]     // 数値の項目
         [InlineData("DefaultProfile")] // 値は空でよい項目も、項目そのものは必須
         public void 項目がない場合_項目名入りのエラーになる(string key)
@@ -167,7 +167,9 @@ namespace UT
                 config.CreateFolders();
 
                 Assert.True(Directory.Exists(config.LogDir));
-                Assert.True(Directory.Exists(config.ProfilesDir));
+                Assert.True(Directory.Exists(config.FileOperationProfilesDir));
+                Assert.True(Directory.Exists(config.ReleaseProfilesDir));
+                Assert.True(Directory.Exists(config.RestorePlansDir));
                 Assert.True(Directory.Exists(config.AutoRunErrorDir));
             }
         }

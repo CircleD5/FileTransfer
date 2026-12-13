@@ -25,7 +25,7 @@ namespace FileTransfer2
     /// ・messages.json       … 画面やログに出す文言（JSON。中身は Messages クラスを参照）。settings.config と同じフォルダに置く
     /// ・settings.config     … 動作設定（XML。.NET 標準の設定ファイル。中身は SettingsSection クラスを参照）と、log4net の設定
     /// ・forbidden_paths.txt … どの処理でも触らない場所の一覧（1行に1つの絶対パス）
-    /// ・deploy_keep.txt     … 配置のときに本番に残し、退避もするものの一覧（1行に1つの絶対パス）
+    /// ・deploy_keep.txt     … 配置のときに本番に残し、バックアップもするものの一覧（1行に1つの絶対パス）
     /// プログラム側に既定値は持たない。ファイルや項目が欠けていたら ConfigException を投げる。
     /// </summary>
     public class AppConfig
@@ -46,19 +46,25 @@ namespace FileTransfer2
         public string AutoRunDoneDir { get; private set; }
         /// <summary>自動処理で失敗した計画ファイルを移すフォルダ</summary>
         public string AutoRunErrorDir { get; private set; }
-        /// <summary>プロファイル（TSV）の保存先</summary>
-        public string ProfilesDir { get; private set; }
+        /// <summary>「ファイル操作」タブのプロファイル（TSV）の保存先</summary>
+        public string FileOperationProfilesDir { get; private set; }
+        /// <summary>「リリース」タブのプロファイル（TSV）の保存先</summary>
+        public string ReleaseProfilesDir { get; private set; }
+        /// <summary>リリースを実行したときに自動で作る、取り消し用の計画（TSV）の保存先</summary>
+        public string RestorePlansDir { get; private set; }
         /// <summary>ログ（日付ごとのログと deploy_history.log）の出力先</summary>
         public string LogDir { get; private set; }
         /// <summary>日付ごとのログを残す日数（0 なら消さない）</summary>
         public int LogRetentionDays { get; private set; }
         /// <summary>どの処理でも触らない場所の一覧ファイルの場所</summary>
         public string ForbiddenPathsFile { get; private set; }
-        /// <summary>配置のときに本番フォルダを退避する先（この下にリリース番号のフォルダができる）</summary>
+        /// <summary>配置のときに本番フォルダをバックアップする先（この下にリリース番号のフォルダができる）</summary>
         public string BackupDir { get; private set; }
+        /// <summary>取り消しで本番から外れたファイルを「残す」ときに移す先（この下に、取り消した日時のフォルダができる）</summary>
+        public string LeftFilesDir { get; private set; }
         /// <summary>配置のときに本番に残すものの一覧ファイルの場所</summary>
         public string DeployKeepFile { get; private set; }
-        /// <summary>起動時に読み込むプロファイルの名前（"" なら読み込まない）</summary>
+        /// <summary>起動時に「ファイル操作」タブに読み込むプロファイルの名前（"" なら読み込まない）</summary>
         public string DefaultProfile { get; private set; }
 
         /// <summary>画面やログに出す文言</summary>
@@ -66,7 +72,7 @@ namespace FileTransfer2
 
         /// <summary>どの処理でも触らない場所（絶対パス。その中のものも触らない）</summary>
         public IReadOnlyList<string> ForbiddenPaths => _forbiddenPaths;
-        /// <summary>配置のときに本番フォルダに残し、退避もするもの（絶対パス。使うのは、配置先の中にあるものだけ）</summary>
+        /// <summary>配置のときに本番フォルダに残し、バックアップもするもの（絶対パス。使うのは、配置先の中にあるものだけ）</summary>
         public IReadOnlyList<string> DeployKeepPaths => _deployKeepPaths;
 
         private readonly List<string> _forbiddenPaths = new List<string>();
@@ -88,12 +94,12 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// 設定ファイルに書かれた作業用フォルダ（ログ・プロファイル・自動処理）を作る。すでにあれば何もしない。
+        /// 設定ファイルに書かれた作業用フォルダ（ログ・プロファイル・取り消し用の計画・自動処理）を作る。すでにあれば何もしない。
         /// 書き込み権限がないなどで作れなければ ConfigException（どのフォルダが、なぜ作れないかを書く）。
         /// </summary>
         public void CreateFolders()
         {
-            foreach (string dir in new[] { LogDir, ProfilesDir, AutoRunPlanDir, AutoRunDoneDir, AutoRunErrorDir })
+            foreach (string dir in new[] { LogDir, FileOperationProfilesDir, ReleaseProfilesDir, RestorePlansDir, AutoRunPlanDir, AutoRunDoneDir, AutoRunErrorDir })
             {
                 string fullPath = GetFullPath(dir);
                 try
@@ -174,11 +180,14 @@ namespace FileTransfer2
                 AutoRunPlanDir = settings.AutoRunPlanDir;
                 AutoRunDoneDir = settings.AutoRunDoneDir;
                 AutoRunErrorDir = settings.AutoRunErrorDir;
-                ProfilesDir = settings.ProfilesDir;
+                FileOperationProfilesDir = settings.FileOperationProfilesDir;
+                ReleaseProfilesDir = settings.ReleaseProfilesDir;
+                RestorePlansDir = settings.RestorePlansDir;
                 LogDir = settings.LogDir;
                 LogRetentionDays = settings.LogRetentionDays;
                 ForbiddenPathsFile = settings.ForbiddenPathsFile;
                 BackupDir = settings.BackupDir;
+                LeftFilesDir = settings.LeftFilesDir;
                 DeployKeepFile = settings.DeployKeepFile;
                 DefaultProfile = settings.DefaultProfile;
             }

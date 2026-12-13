@@ -10,18 +10,20 @@ using FileTransfer2;
 namespace UT
 {
     /// <summary>
-    /// 「退避」と「復元」のテスト。何度実行しても結果が同じになる（冪等）ことと、元の状態に戻ることを確かめる。
+    /// 「バックアップ」と「取り消し」のテスト。何度実行しても結果が同じになる（冪等）ことと、元の状態に戻ることを確かめる。
     /// </summary>
     public class BackupRestoreTests : IDisposable
     {
         private const string Data = @"D:\BizAppData";                         // 業務データ
-        private const string Root = @"D:\ReleaseBackup\v1.2.0";               // 退避先
-        private static readonly string Snapshot = Path.Combine(Root, FileTransferEngine.SnapshotName(Data)); // Data の退避
+        private const string Root = @"D:\ReleaseBackup\v1.2.0";               // バックアップ先
+        private static readonly string Snapshot = Path.Combine(Root, FileTransferEngine.SnapshotName(Data)); // Data のバックアップ
 
         private readonly TempConfigFiles _configFiles = new TempConfigFiles();
         private readonly AppConfig _config;
         private readonly MockFileSystem _fs;
         private readonly FileTransferEngine _engine;
+        private readonly List<string> _log = new List<string>();
+        private readonly Messages _msg;
 
         public BackupRestoreTests()
         {
@@ -31,7 +33,8 @@ namespace UT
                 { $@"{Data}\data.txt", new MockFileData("リリース前") },
                 { $@"{Data}\sub\a.txt", new MockFileData("a") },
             });
-            _engine = new FileTransferEngine(new Mock<Action<string>>().Object, _config, _fs);
+            _engine = new FileTransferEngine(_log.Add, _config, _fs);
+            _msg = _config.Msg;
         }
 
         public void Dispose() => _configFiles.Dispose();
@@ -40,7 +43,7 @@ namespace UT
         private void Restore() => _engine.ProcessRow(TransferAction.Restore, Root, Data, TransferMode.RestoreReplace, false, 1);
         private string Read(string path) => _fs.File.ReadAllText(path);
 
-        #region 退避
+        #region バックアップ
 
         [Fact]
         public void 退避_まるごとコピーされ_元はそのまま残る()
@@ -53,7 +56,7 @@ namespace UT
         }
 
         [Fact]
-        public void 退避_2回実行しても_最初の退避は上書きされない()
+        public void 退避_2回実行しても_最初のバックアップは上書きされない()
         {
             Backup();
             _fs.File.WriteAllText($@"{Data}\data.txt", "リリース後");
@@ -64,7 +67,7 @@ namespace UT
         }
 
         [Fact]
-        public void 退避_コピーが途中で止まっていた場合_やり直して正しい退避になる()
+        public void 退避_コピーが途中で止まっていた場合_やり直して正しいバックアップになる()
         {
             _fs.AddFile($@"{Snapshot}.tmp\data.txt", new MockFileData("コピーしかけ"));
 
@@ -75,7 +78,7 @@ namespace UT
         }
 
         [Fact]
-        public void 退避_触らない場所は退避に入らない()
+        public void 退避_触らない場所はバックアップに入らない()
         {
             _configFiles.WriteForbiddenPaths($@"{Data}\sub");
             var engine = new FileTransferEngine(new Mock<Action<string>>().Object, _configFiles.LoadConfig(), _fs);
@@ -87,7 +90,7 @@ namespace UT
         }
 
         [Fact]
-        public void 退避_退避先が退避するフォルダの中にある場合_エラーになる()
+        public void 退避_バックアップ先がバックアップするフォルダの中にある場合_エラーになる()
         {
             Assert.Throws<TransferException>(() =>
                 _engine.ProcessRow(TransferAction.Backup, Data, $@"{Data}\backup", TransferMode.BackupCopy, false, 1));
@@ -95,10 +98,10 @@ namespace UT
 
         #endregion
 
-        #region 退避の名前とパスの長さ
+        #region バックアップの名前とパスの長さ
 
         /// <summary>
-        /// 事前チェックで使う、いちばん長くなる退避のフォルダ（復元のときに作る「〇〇.rolledback_日時_連番」）。
+        /// 事前チェックで使う、いちばん長くなるバックアップのフォルダ（取り消しのときに作る「〇〇.rolledback_日時_連番」）。
         /// </summary>
         private static readonly string LongestSnapshot = Snapshot + ".rolledback_yyyyMMddHHmmss_99";
 
@@ -112,7 +115,7 @@ namespace UT
         }
 
         [Fact]
-        public void 退避の名前_同じパスなら同じ名前で_大文字小文字と末尾の円記号は区別しない()
+        public void バックアップの名前_同じパスなら同じ名前で_大文字小文字と末尾の円記号は区別しない()
         {
             string name = FileTransferEngine.SnapshotName(@"D:\BizAppData");
 
@@ -121,7 +124,7 @@ namespace UT
         }
 
         [Fact]
-        public void 退避の名前_元のパスが長くても12文字()
+        public void バックアップの名前_元のパスが長くても12文字()
         {
             string longPath = @"D:\" + string.Join(@"\", Enumerable.Repeat("very_long_folder_name", 10));
 
@@ -137,9 +140,9 @@ namespace UT
         }
 
         [Fact]
-        public void 退避_名前が別のフォルダの退避とぶつかっている場合_エラーになり何もしない()
+        public void 退避_名前が別のフォルダのバックアップとぶつかっている場合_エラーになり何もしない()
         {
-            // 同じ名前の退避が、別のフォルダ（D:\Other）のものとして記録されている
+            // 同じ名前のバックアップが、別のフォルダ（D:\Other）のものとして記録されている
             _fs.AddFile(Snapshot + ".path", new MockFileData(@"D:\Other"));
 
             var ex = Assert.Throws<TransferException>(() => Backup());
@@ -160,7 +163,7 @@ namespace UT
         }
 
         [Fact]
-        public void 退避_作るパスが上限を超える場合_いちばん長いパスと超える文字数が出て_退避は作られない()
+        public void 退避_作るパスが上限を超える場合_いちばん長いパスと超える文字数が出て_バックアップは作られない()
         {
             string relative = RelativePathFor(260);
             _fs.AddFile(Path.Combine(Data, relative), new MockFileData("深いファイル"));
@@ -184,10 +187,10 @@ namespace UT
         }
 
         [Fact]
-        public void 復元_戻す先に深いパスが増えていて上限を超える場合_エラーになり何も変えない()
+        public void 取り消し_戻す先に深いパスが増えていて上限を超える場合_エラーになり何も変えない()
         {
             Backup();
-            // リリース後に、深いパスのファイルが増えた（戻す直前の状態として退避できない）
+            // リリース後に、深いパスのファイルが増えた（戻す直前の状態としてバックアップできない）
             string relative = RelativePathFor(260);
             _fs.AddFile(Path.Combine(Data, relative), new MockFileData("リリース後に増えた"));
             _fs.File.WriteAllText($@"{Data}\data.txt", "リリース後");
@@ -200,10 +203,10 @@ namespace UT
 
         #endregion
 
-        #region 復元
+        #region 取り消し
 
         [Fact]
-        public void 復元_退避した状態に戻り_戻す前の状態も残る()
+        public void 取り消し_バックアップした状態に戻り_戻す前の状態も残る()
         {
             Backup();
             // リリース後にデータが変わった
@@ -214,28 +217,137 @@ namespace UT
 
             Assert.Equal("リリース前", Read($@"{Data}\data.txt"));
             Assert.False(_fs.File.Exists($@"{Data}\new.txt"));
-            // 戻す前の状態（リリース後に増えたデータ）は rolledback に残っている
-            string rolledBack = _fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".rolledback_*").Single();
-            Assert.Equal("リリース後に増えた", Read(Path.Combine(rolledBack, "new.txt")));
+            // 本番から外れたファイル（リリース後に増えた・変わったもの）だけが、元のパスの形で残っている
+            string left = _fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".left_*").Single();
+            Assert.Equal("リリース後に増えた", Read(Path.Combine(left, @"D\BizAppData\new.txt")));
+            Assert.Equal("リリース後", Read(Path.Combine(left, @"D\BizAppData\data.txt")));
+            Assert.False(_fs.File.Exists(Path.Combine(left, @"D\BizAppData\sub\a.txt")));                   // 変わっていないものは置かない
+            Assert.Empty(_fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".rolledback_*")); // 丸ごとのコピーは片付ける
+            // 一覧（1行目は元のパスを付けた部分）を残し、ログで知らせる
+            string[] list = _fs.File.ReadAllLines(left + FileTransferEngine.LeftFilesSuffix);
+            Assert.Equal(@"#base	D\BizAppData", list[0]);
+            Assert.Equal(new[] { "add\tnew.txt", "modify\tdata.txt" }, list.Skip(1).OrderBy(line => line).ToArray());
+            Assert.Contains(_log, line => line.Contains(Path.Combine(left, @"D\BizAppData")));
+            Assert.Contains(_log, line => line.Contains(@"D:\BizAppData\new.txt") && line.Contains(_msg.Transfer.LeftFileAdded));
+            Assert.Contains(_log, line => line.Contains(@"D:\BizAppData\data.txt") && line.Contains(_msg.Transfer.LeftFileChanged));
         }
 
         [Fact]
-        public void 復元_2回実行しても_2回目は何もしない()
+        public void 取り消し_中身が同じファイルは_外れたファイルに数えない()
+        {
+            Backup();
+            _fs.AddFile($@"{Data}\new.txt", new MockFileData("リリース後に増えた"));
+
+            Restore();
+
+            string left = _fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".left_*").Single();
+            Assert.Equal(new[] { "add\tnew.txt" }, _fs.File.ReadAllLines(left + FileTransferEngine.LeftFilesSuffix).Skip(1));
+        }
+
+        [Fact]
+        public void 取り消し_元のパスを付けると長すぎるときは_付けずに置く()
+        {
+            Backup();
+            string longName = new string('x', 186) + ".txt"; // 取り消しの事前チェックは通るが、元のパス（D\BizAppData）を付けると上限を超える長さ
+            _fs.AddFile(Path.Combine(Data, longName), new MockFileData("長い名前"));
+
+            Restore();
+
+            string left = _fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".left_*").Single();
+            Assert.Equal("#base\t", _fs.File.ReadAllLines(left + FileTransferEngine.LeftFilesSuffix)[0]);
+            Assert.Equal("長い名前", Read(Path.Combine(left, longName)));
+        }
+
+        [Fact]
+        public void 取り消し_同じ秒に2回取り消しても_置き場所はぶつからない()
+        {
+            Backup();
+            _fs.AddFile($@"{Data}\one.txt", new MockFileData("1回目の後"));
+            Restore();
+            Backup();
+            _fs.AddFile($@"{Data}\two.txt", new MockFileData("2回目の後"));
+            Restore();
+
+            Assert.Equal(2, _fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".left_*").Length);
+        }
+
+        [Fact]
+        public void 取り消し_本番から外れたファイルがなければ_バックアップも取り消す直前の状態も残らない()
         {
             Backup();
             Restore();
-            _fs.AddFile($@"{Data}\after.txt", new MockFileData("復元後に作った"));
 
-            Restore();
-
-            Assert.True(_fs.File.Exists($@"{Data}\after.txt"));
-            Assert.Single(_fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".rolledback_*"));
+            string snapshot = Path.Combine(Root, FileTransferEngine.SnapshotName(Data));
+            Assert.False(_fs.Directory.Exists(snapshot));               // 役目を終えたバックアップはない
+            Assert.Empty(_fs.Directory.GetDirectories(Root, "*.deleting")); // 片付けの途中のものも残らない
+            // 取り消す直前の状態は本番と同じなので、要らない（利用者が知らなくてよい）
+            Assert.Empty(_fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".rolledback_*"));
+            Assert.Empty(_fs.Directory.GetFiles(Root, "*" + FileTransferEngine.LeftFilesSuffix));
+            Assert.Contains(_log, line => line.Contains(Messages.Format(_msg.Transfer.RestoreNoLeftFiles, 1)));
         }
 
         [Fact]
-        public void 復元_退避先が戻す先の中にある場合_エラーになり何も変えない()
+        public void 取り消し_2回実行しても_2回目は何もしない()
         {
-            // 戻す先の中に退避先があると、今の状態を退避するときに退避先ごと動いてしまう
+            Backup();
+            Restore();
+            _fs.AddFile($@"{Data}\after.txt", new MockFileData("取り消し後に作った"));
+
+            Assert.False(_engine.ProcessRow(TransferAction.Restore, Root, Data, TransferMode.RestoreReplace, false, 1));
+
+            Assert.True(_fs.File.Exists($@"{Data}\after.txt"));
+            Assert.Empty(_fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".rolledback_*"));
+        }
+
+        [Fact]
+        public void 取り消した後にもう一度バックアップすると_その時点の状態を取り直す()
+        {
+            Backup();
+            Restore();
+            // 取り消した後も、業務データは増えていく
+            _fs.File.WriteAllText($@"{Data}\data.txt", "取り消した後の業務");
+
+            Backup();
+            _fs.File.WriteAllText($@"{Data}\data.txt", "2回目のリリース後");
+            Restore();
+
+            // 1回目のリリース前ではなく、2回目のリリースの直前に戻る（取り消した後の業務データは失われない）
+            Assert.Equal("取り消した後の業務", Read($@"{Data}\data.txt"));
+        }
+
+        [Fact]
+        public void 取り消し_バックアップを戻した後_片付ける前に落ちていても_もう一度実行すれば終わる()
+        {
+            Backup();
+            _fs.File.WriteAllText($@"{Data}\data.txt", "リリース後");
+            Restore();
+            // 片付けの名前の変更の前に落ちた状態を作る（本番は戻っていて、バックアップがまだある）
+            string snapshot = Path.Combine(Root, FileTransferEngine.SnapshotName(Data));
+            _fs.AddFile($@"{snapshot}\data.txt", new MockFileData("リリース前"));
+            _fs.AddFile($@"{snapshot}\sub\a.txt", new MockFileData("a"));
+
+            Restore();
+
+            Assert.Equal("リリース前", Read($@"{Data}\data.txt"));
+            Assert.False(_fs.Directory.Exists(snapshot));
+        }
+
+        [Fact]
+        public void 片付けの途中で落ちて残ったものは_次にバックアップや取り消しをするときに消える()
+        {
+            string snapshot = Path.Combine(Root, FileTransferEngine.SnapshotName(Data));
+            _fs.AddFile($@"{snapshot}.deleting\data.txt", new MockFileData("片付けの途中"));
+
+            Backup();
+
+            Assert.False(_fs.Directory.Exists(snapshot + ".deleting"));
+            Assert.Equal("リリース前", Read($@"{snapshot}\data.txt"));
+        }
+
+        [Fact]
+        public void 取り消し_バックアップ先が戻す先の中にある場合_エラーになり何も変えない()
+        {
+            // 戻す先の中にバックアップ先があると、今の状態をバックアップするときにバックアップ先ごと動いてしまう
             _fs.AddDirectory($@"{Data}\backup");
 
             Assert.Throws<TransferException>(() =>
@@ -245,15 +357,15 @@ namespace UT
         }
 
         [Fact]
-        public void 復元_退避がない場合_エラーになり何も変えない()
+        public void 取り消し_バックアップがない場合_取り消し済みとして何もしない()
         {
-            Assert.Throws<TransferException>(() => Restore());
+            Assert.False(_engine.ProcessRow(TransferAction.Restore, Root, Data, TransferMode.RestoreReplace, false, 1));
 
             Assert.Equal("リリース前", Read($@"{Data}\data.txt"));
         }
 
         [Fact]
-        public void 配置の取り消し_復元すると元に戻り_もう一度配置も復元もできる()
+        public void 配置の取り消し_取り消すと元に戻り_もう一度配置も取り消しもできる()
         {
             const string release = @"C:\Release\v1.2.0\App";
             const string target = @"D:\App";
@@ -267,13 +379,14 @@ namespace UT
             Undo();
             Assert.Equal("old", Read($@"{target}\App.exe"));
 
-            // 復元で「適用済み」の印が消えるので、もう一度配置できる
+            // 取り消しで「適用済み」の印とバックアップがなくなるので、もう一度配置できる（バックアップも取り直す）
+            _fs.File.WriteAllText($@"{target}\App.exe", "old (取り消し後に手直し)");
             Deploy();
             Assert.Equal("new", Read($@"{target}\App.exe"));
 
-            // 配置で「復元済み」の印が消えるので、もう一度復元できる
+            // 取り消すと、2回目の配置の直前の状態に戻る（1回目の前ではない）
             Undo();
-            Assert.Equal("old", Read($@"{target}\App.exe"));
+            Assert.Equal("old (取り消し後に手直し)", Read($@"{target}\App.exe"));
         }
 
         #endregion

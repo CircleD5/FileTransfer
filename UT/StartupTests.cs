@@ -15,7 +15,7 @@ namespace UT
         {
             using (var app = new AppDriver((files, settings) =>
             {
-                string profilesDir = settings["ProfilesDir"];
+                string profilesDir = settings["FileOperationProfilesDir"];
                 Directory.CreateDirectory(profilesDir);
                 TaskFile.Save(Path.Combine(profilesDir, "Release.tsv"), new[]
                 {

@@ -61,6 +61,24 @@ namespace FileTransfer2
         public string FolderDialogDesc { get; set; }
         public string RunningCannotClose { get; set; }
         public string RunningTitle { get; set; }
+        public string TabFileOperation { get; set; }
+        public string TabRelease { get; set; }
+        public string RestoreLabel { get; set; }
+        public string BtnRestore { get; set; }
+        public string RestoreConfirm { get; set; }
+        public string RestoreConfirmTitle { get; set; }
+        public string DeployBackupAuto { get; set; } // 配置の行のバックアップ先（自動）の説明
+        public string BtnFinalize { get; set; }
+        public string PendingOnClose { get; set; }      // {0} まだ確定していないリリースの件数
+        public string PendingOnCloseTitle { get; set; }
+        public string FinalizeTitle { get; set; }
+        public string FinalizeConfirm { get; set; }    // {0} 件数 {1} バックアップの容量
+        public string LeftFilesTitle { get; set; }
+        public string LeftFilesHeader { get; set; }       // {0} 本番から外れたファイルの件数 {1} 残すときの移す先
+        public string LeftFileLine { get; set; }          // {0} add/modify {1} 元の場所 {2} 今の置き場所
+        public string LeftFilesKeep { get; set; }
+        public string LeftFilesDelete { get; set; }
+        public string LeftFilesDeleteConfirm { get; set; } // {0} 件数
     }
 
     [JsonObject(ItemRequired = Required.Always)]
@@ -77,6 +95,12 @@ namespace FileTransfer2
         public string Down { get; set; }
         public string Exec { get; set; }
         public string Delete { get; set; }
+        public string NewVersion { get; set; }     // リリースのタブ：新しい版（配置の転送元）
+        public string Target { get; set; }         // リリースのタブ：対象（本番のフォルダ。変わるかもしれない・バックアップされるもの）
+        public string BackupLocation { get; set; } // リリースのタブと取り消しの履歴：バックアップ先
+        public string ExecutedAt { get; set; }     // 取り消しの履歴：実行日時
+        public string Profile { get; set; }        // 取り消しの履歴：プロファイル
+        public string RestoreTarget { get; set; }  // 取り消しの履歴：戻す先
     }
 
     [JsonObject(ItemRequired = Required.Always)]
@@ -88,6 +112,8 @@ namespace FileTransfer2
         public string Err { get; set; }
         public string Unexec { get; set; }
         public string NoChange { get; set; }
+        public string UndoNext { get; set; }     // 取り消しの履歴：次に取り消す計画の行
+        public string UndoWaiting { get; set; }  // 取り消しの履歴：その後に取り消せる計画の行
     }
 
     [JsonObject(ItemRequired = Required.Always)]
@@ -103,9 +129,15 @@ namespace FileTransfer2
         public string SaveSuccess { get; set; }
         public string SaveError { get; set; }
         public string SaveErrorTitle { get; set; }
-        public string RestorePlanSuffix { get; set; }
         public string RestorePlanSaveError { get; set; }
         public string ExecutedRestorePlanSaved { get; set; }
+        public string RestorePlanCompleted { get; set; }
+        public string LeftFilesKept { get; set; }      // {0} 件数 {1} 残す先
+        public string LeftFilesDeleted { get; set; }   // {0} 件数
+        public string LeftFilesError { get; set; }
+        public string LeftFilesDestTooLong { get; set; } // {0} 残す先
+        public string LeftFilesNoteHeader { get; set; }  // 長すぎて元のパスの形で置けなかったときの一覧の1行目
+        public string RestorePlanMoveError { get; set; }
         public string UnsavedProfileName { get; set; }
         public string DefaultNotFound { get; set; }
     }
@@ -146,8 +178,12 @@ namespace FileTransfer2
     public class InputMessages
     {
         public string ActionInvalid { get; set; }
+        public string ActionNotAllowed { get; set; }
         public string SourceEmpty { get; set; }
         public string DestEmpty { get; set; }
+        public string NewVersionEmpty { get; set; }     // リリースのタブの列名に合わせた、入力の抜けの知らせ
+        public string TargetEmpty { get; set; }
+        public string BackupLocationEmpty { get; set; }
         public string ModeInvalid { get; set; }
         public string DateNotAllowed { get; set; }
     }
@@ -172,12 +208,20 @@ namespace FileTransfer2
         public string CannotModify { get; set; }
         public string BackupSaved { get; set; }
         public string BackupExists { get; set; }
-        public string RestoreNoBackup { get; set; }
         public string PathTooLong { get; set; }
         public string SnapshotNameConflict { get; set; }
         public string RestoreRolledBack { get; set; }
+        public string RestoreNoLeftFiles { get; set; }
+        public string RestoreLeftFiles { get; set; }  // {1} 件数 {2} 置き場所
+        public string RestoreLeftFile { get; set; }   // {0} 増えた/変わった {1} 元の場所
+        public string RestoreLeftMore { get; set; }   // {0} 残りの件数 {1} 一覧のファイル
+        public string LeftFileAdded { get; set; }
+        public string LeftFileChanged { get; set; }
+        public string LeftFileUnknown { get; set; }   // 一覧がない（この機能より前に取り消した・取り消しの途中で落ちた）
         public string RestoreDone { get; set; }
         public string RestoreAlreadyDone { get; set; }
+        public string FinalizeDeleted { get; set; }
+        public string FinalizeNothing { get; set; }
     }
 
     [JsonObject(ItemRequired = Required.Always)]

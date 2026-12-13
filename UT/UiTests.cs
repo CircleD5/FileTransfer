@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Xunit;
 using FileTransfer2;
 
@@ -48,10 +49,8 @@ namespace UT
 
         [Theory]
         [InlineData(TransferAction.Copy, true, true, true)]      // 日付付与・モードとも使う
+        [InlineData(TransferAction.Move, true, true, true)]
         [InlineData(TransferAction.Delete, false, false, true)]  // 転送先・日付付与は使わない
-        [InlineData(TransferAction.Deploy, true, false, false)]  // モードは1つだけ、日付付与は使わない
-        [InlineData(TransferAction.Backup, true, false, false)]
-        [InlineData(TransferAction.Restore, true, false, false)]
         public void 処理種別に合わせて_使わないセルは入力できなくなる(TransferAction action, bool destEnabled, bool dateEnabled, bool modeEnabled)
         {
             _app.SetRow(0, TransferAction.Copy, @"C:\TestSource", @"D:\TestDest");
@@ -61,6 +60,88 @@ namespace UT
             Assert.Equal(!destEnabled, _app.IsReadOnly(0, _app.Msg.Column.Dest));
             Assert.Equal(!dateEnabled, _app.IsReadOnly(0, _app.Msg.Column.Date));
             Assert.Equal(!modeEnabled, _app.IsReadOnly(0, _app.Msg.Column.Mode));
+        }
+
+        [Fact]
+        public void リリースのタブ_処理種別は配置から始まり_モードと日付付与の列はない()
+        {
+            _app.UseTab(PlanKind.Release);
+
+            _app.SetText(0, _app.Msg.Column.NewVersion, @"C:\Release\v1.0.0\App");
+
+            Assert.Equal(_app.Msg.Actions[TransferAction.Deploy], _app.GetText(0, _app.Msg.Column.Action));
+            Assert.False(_app.HasColumn(_app.Msg.Column.Mode));
+            Assert.False(_app.HasColumn(_app.Msg.Column.Date));
+            // 列は役割の名前（新しい版・対象・バックアップ先）
+            Assert.False(_app.HasColumn(_app.Msg.Column.Source));
+            Assert.True(_app.HasColumn(_app.Msg.Column.Target));
+            Assert.True(_app.HasColumn(_app.Msg.Column.BackupLocation));
+        }
+
+        [Fact]
+        public void リリースのタブ_配置のバックアップ先は自動で入り_バックアップの行は新しい版を使わない()
+        {
+            _app.UseTab(PlanKind.Release);
+
+            // 配置：バックアップ先は、新しい版のリリース番号から自動で決まる（入力できない）
+            _app.SetRow(0, TransferAction.Deploy, @"C:\Release\v1.0.0\App", @"D:\App");
+            Assert.Equal(System.IO.Path.Combine(_app.Config.BackupDir, "v1.0.0"), _app.GetText(0, _app.Msg.Column.BackupLocation));
+            Assert.True(_app.IsReadOnly(0, _app.Msg.Column.BackupLocation));
+            Assert.False(_app.IsReadOnly(0, _app.Msg.Column.NewVersion));
+
+            // 新しい版を変えると、バックアップ先も変わる
+            _app.SetText(0, _app.Msg.Column.NewVersion, @"C:\Release\v2.0.0\App");
+            Assert.Equal(System.IO.Path.Combine(_app.Config.BackupDir, "v2.0.0"), _app.GetText(0, _app.Msg.Column.BackupLocation));
+
+            // バックアップに変えると、新しい版は使わなくなり（空になる）、バックアップ先は入力できるようになる（自動の値は消える）
+            _app.SetCombo(0, _app.Msg.Column.Action, _app.Msg.Actions[TransferAction.Backup]);
+            Assert.True(_app.IsReadOnly(0, _app.Msg.Column.NewVersion));
+            Assert.Equal("", _app.GetText(0, _app.Msg.Column.NewVersion));
+            Assert.False(_app.IsReadOnly(0, _app.Msg.Column.BackupLocation));
+            Assert.Equal("", _app.GetText(0, _app.Msg.Column.BackupLocation));
+            Assert.Equal(@"D:\App", _app.GetText(0, _app.Msg.Column.Target));
+        }
+
+        [Fact]
+        public void リリースのタブ_バックアップの行は_保存して読み込んでも同じ列に戻る()
+        {
+            _app.UseTab(PlanKind.Release);
+            string profilePath = System.IO.Path.Combine(_app.Config.ReleaseProfilesDir, "Rel.tsv");
+            _app.SetRow(0, TransferAction.Backup, @"D:\BizAppData", @"D:\ReleaseBackup\v1.0.0");
+            _app.SaveAs(profilePath);
+
+            // ファイルには、今までと同じ形（転送元＝バックアップするフォルダ、転送先＝バックアップ先）で保存される
+            TransferTask saved = TaskFile.Load(profilePath).Single();
+            Assert.Equal(@"D:\BizAppData", saved.Source);
+            Assert.Equal(@"D:\ReleaseBackup\v1.0.0", saved.Destination);
+
+            _app.LoadProfile(_app.Msg.Ui.ProfileUnselected);
+            _app.LoadProfile("Rel");
+            Assert.Equal(@"D:\BizAppData", _app.GetText(0, _app.Msg.Column.Target));
+            Assert.Equal(@"D:\ReleaseBackup\v1.0.0", _app.GetText(0, _app.Msg.Column.BackupLocation));
+            Assert.Equal("", _app.GetText(0, _app.Msg.Column.NewVersion));
+        }
+
+        [Fact]
+        public void プロファイルはタブごとに別の場所に保存され_ほかのタブの一覧には出ない_タイトルは表示中のタブのもの()
+        {
+            _app.SetRow(0, TransferAction.Copy, @"C:\TestSource", @"D:\TestDest");
+            _app.SaveAs(System.IO.Path.Combine(_app.Config.FileOperationProfilesDir, "FileOp.tsv"));
+            _app.SetText(0, _app.Msg.Column.Dest, @"D:\Changed"); // ファイル操作のタブだけ未保存にする
+
+            _app.UseTab(PlanKind.Release);
+
+            Assert.DoesNotContain("FileOp", _app.ProfileNames);
+            Assert.Contains(_app.Msg.Ui.ProfileUnselected, _app.Title);
+            Assert.DoesNotContain(_app.Msg.Ui.DirtyMark, _app.Title);
+
+            _app.SetRow(0, TransferAction.Deploy, @"C:\Release\v1.0.0\App", @"D:\App");
+            _app.SaveAs(System.IO.Path.Combine(_app.Config.ReleaseProfilesDir, "Rel.tsv"));
+            _app.UseTab(PlanKind.FileOperation);
+
+            Assert.DoesNotContain("Rel", _app.ProfileNames);
+            Assert.Contains("FileOp", _app.Title);
+            Assert.Contains(_app.Msg.Ui.DirtyMark, _app.Title);
         }
 
         [Fact]
@@ -125,7 +206,7 @@ namespace UT
         private void OpenUiTestProfile(bool editAfterSave)
         {
             _app.SetRow(0, TransferAction.Copy, @"C:\TestSource", @"D:\TestDest");
-            _app.SaveAs(System.IO.Path.Combine(_app.Config.ProfilesDir, "UiTest.tsv"));
+            _app.SaveAs(System.IO.Path.Combine(_app.Config.FileOperationProfilesDir, "UiTest.tsv"));
             if (!editAfterSave) return;
             _app.SetText(0, _app.Msg.Column.Dest, @"D:\Changed");
             Assert.Contains(_app.Msg.Ui.DirtyMark, _app.Title);

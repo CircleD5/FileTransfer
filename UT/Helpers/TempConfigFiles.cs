@@ -55,12 +55,15 @@ namespace UT
                 { "AutoRunPlanDir", Path.Combine(Dir, @"AutoRun\Plan") },
                 { "AutoRunDoneDir", Path.Combine(Dir, @"AutoRun\Done") },
                 { "AutoRunErrorDir", Path.Combine(Dir, @"AutoRun\Error") },
-                { "ProfilesDir", Path.Combine(Dir, "Profiles") },
+                { "FileOperationProfilesDir", Path.Combine(Dir, @"Profiles\FileOperation") },
+                { "ReleaseProfilesDir", Path.Combine(Dir, @"Profiles\Release") },
+                { "RestorePlansDir", Path.Combine(Dir, "RestorePlans") },
                 { "DefaultProfile", "" },
                 { "LogDir", Path.Combine(Dir, "Logs") },
                 { "LogRetentionDays", "30" },
                 { "ForbiddenPathsFile", ForbiddenPath },
                 { "BackupDir", Path.Combine(Dir, "Backup") },
+                { "LeftFilesDir", Path.Combine(Dir, "LeftFiles") },
                 { "DeployKeepFile", DeployKeepPath },
             };
         }
