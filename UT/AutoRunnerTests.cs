@@ -88,7 +88,7 @@ namespace UT
         }
 
         [Fact]
-        public async Task どこへも移せなければ_計画はPlanに残り_自動処理を止めるよう返す()
+        public async Task どこへも移せなければ_計画は実行中の印を付けたままPlanに残り_自動処理を止めるよう返す()
         {
             _fs.Directory.Delete(_doneDir);
             _fs.Directory.Delete(_errorDir);
@@ -96,8 +96,47 @@ namespace UT
 
             Assert.False(await _autoRunner.RunPendingAsync(() => true));
 
-            Assert.True(_fs.File.Exists(Path.Combine(_planDir, "ok.tsv")));
+            // .tsv に戻すと、次にチェックを入れたときにまた実行してしまうので、印は付けたまま
+            Assert.True(_fs.File.Exists(Path.Combine(_planDir, "ok.tsv" + AutoRunner.RunningSuffix)));
             Assert.Contains(Messages.Format(_config.Msg.AutoRun.Stopped, "ok.tsv"), _logs);
+        }
+
+        [Fact]
+        public async Task 前に途中で止まった計画が残っていたら_実行せずに自動処理を止めるよう返す()
+        {
+            // 実行中に落ちると、名前が 〇〇.tsv.running のまま残る
+            _fs.AddFile(Path.Combine(_planDir, "ok.tsv" + AutoRunner.RunningSuffix), new MockFileData("前の分"));
+            AddPlan("ok.tsv", Copy(@"C:\in\a.txt"));
+
+            Assert.False(await _autoRunner.RunPendingAsync(() => true));
+
+            Assert.False(_fs.File.Exists(@"C:\out\a.txt"));
+            Assert.True(_fs.File.Exists(Path.Combine(_planDir, "ok.tsv")));
+            Assert.Contains(Messages.Format(_config.Msg.AutoRun.LeftRunning, "ok.tsv" + AutoRunner.RunningSuffix), _logs);
+        }
+
+        [Fact]
+        public async Task 途中で止まった計画の名前は_tsvではないので_拾わない()
+        {
+            _fs.AddFile(Path.Combine(_planDir, "old.tsv" + AutoRunner.RunningSuffix), new MockFileData(Copy(@"C:\in\a.txt").ToTsvLine()));
+
+            Assert.True(await _autoRunner.RunPendingAsync(() => true));
+
+            Assert.False(_fs.File.Exists(@"C:\out\a.txt"));
+            Assert.True(_fs.File.Exists(Path.Combine(_planDir, "old.tsv" + AutoRunner.RunningSuffix)));
+        }
+
+        [Fact]
+        public async Task 計画は名前順に実行する()
+        {
+            // 同じファイルを、後の計画で別の名前に移す。名前順でないと、2つ目の計画が失敗する
+            AddPlan("02_move.tsv", new TransferTask { Action = TransferAction.Move, Source = @"C:\out\a.txt", Destination = @"C:\moved\", Mode = TransferMode.FolderAsIs });
+            AddPlan("01_copy.tsv", Copy(@"C:\in\a.txt"));
+
+            Assert.True(await _autoRunner.RunPendingAsync(() => true));
+
+            Assert.True(_fs.File.Exists(@"C:\moved\a.txt"));
+            Assert.Equal(2, _fs.Directory.GetFiles(_doneDir).Length);
         }
 
         [Fact]

@@ -33,9 +33,30 @@ namespace FileTransfer2
         /// <summary>
         /// TransferTask の一覧を、TSV ファイルに書く（UTF-8）。
         /// </summary>
+        /// <remarks>
+        /// <para>【書き方】いったん 〇〇.tsv.tmp に全部書いてから、正式な名前に変える（すでにあれば入れ替える）。</para>
+        /// <para>【理由】そのまま書くと、書いている途中で落ちたとき、途中で切れたファイルが残る。
+        /// 行の切れ目で切れると、行が少ない計画として黙って読めてしまう（取り消し用なら、一部しか戻らない）。
+        /// 名前を変えるのは一瞬で終わるので、正式な名前のファイルは「前のまま」か「全部書けたもの」のどちらかになる。</para>
+        /// <para>落ちて残った .tmp は、次に同じ名前で保存するときに上書きされる。*.tsv では拾われないので、計画として読まれることはない。</para>
+        /// </remarks>
         public static void Save(string filePath, IEnumerable<TransferTask> tasks)
         {
-            File.WriteAllLines(filePath, tasks.Select(task => task.ToTsvLine()), Encoding.UTF8);
+            string tempPath = filePath + TempSuffix;
+            File.WriteAllLines(tempPath, tasks.Select(task => task.ToTsvLine()), Encoding.UTF8);
+            if (File.Exists(filePath))
+            {
+                File.Replace(tempPath, filePath, null);
+            }
+            else
+            {
+                File.Move(tempPath, filePath);
+            }
         }
+
+        /// <summary>
+        /// 書いている途中のファイルに付ける印（〇〇.tsv.tmp）。
+        /// </summary>
+        public const string TempSuffix = ".tmp";
     }
 }

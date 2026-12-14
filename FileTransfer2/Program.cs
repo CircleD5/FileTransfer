@@ -44,13 +44,24 @@ namespace FileTransfer2
                 return;
             }
 
-            // log4net の設定は settings.config の <log4net> から読む。
-            // 出力先のフォルダは LogDir の値を使う（<log4net> の中の %property{LogDir} に入る）
-            GlobalContext.Properties["LogDir"] = _config.GetFullPath(_config.LogDir);
-            XmlConfigurator.Configure(new FileInfo(_config.SettingsFullPath));
+            // 同じ設定ファイルで2つ起動させない（ログや取り消しの記録が混ざるため。SingleInstance）
+            using (SingleInstance instance = SingleInstance.TryAcquire(_config.SettingsFullPath))
+            {
+                if (instance == null)
+                {
+                    MessageBox.Show(Messages.Format(_config.Msg.Error.AlreadyRunning, _config.SettingsFullPath), _config.Msg.Error.AlreadyRunningTitle,
+                                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
 
-            MainFormInstance = new MainForm(_config);
-            Application.Run(MainFormInstance);
+                // log4net の設定は settings.config の <log4net> から読む。
+                // 出力先のフォルダは LogDir の値を使う（<log4net> の中の %property{LogDir} に入る）
+                GlobalContext.Properties["LogDir"] = _config.GetFullPath(_config.LogDir);
+                XmlConfigurator.Configure(new FileInfo(_config.SettingsFullPath));
+
+                MainFormInstance = new MainForm(_config);
+                Application.Run(MainFormInstance);
+            }
         }
 
         /// <summary>

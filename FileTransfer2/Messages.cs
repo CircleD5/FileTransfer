@@ -153,6 +153,7 @@ namespace FileTransfer2
         public string Done { get; set; }
         public string Failed { get; set; }
         public string Stopped { get; set; }
+        public string LeftRunning { get; set; }
         public string Error { get; set; }
     }
 
@@ -233,6 +234,8 @@ namespace FileTransfer2
         public string GlobalDetail { get; set; }
         public string Fatal { get; set; }
         public string FatalTitle { get; set; }
+        public string AlreadyRunning { get; set; }
+        public string AlreadyRunningTitle { get; set; }
     }
 
     /// <summary>

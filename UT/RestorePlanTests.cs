@@ -146,9 +146,32 @@ namespace UT
         [Fact]
         public void 実行した内容から作る取り消し用の保存先_プロファイル名と日時が付く()
         {
-            string path = RestorePlan.PathForExecuted(@"C:\RestorePlans", "Release", new DateTime(2026, 10, 13, 15, 30, 0));
+            string path = RestorePlan.PathForExecuted(@"C:\RestorePlans", "Release", new DateTime(2026, 10, 13, 15, 30, 0), new[] { "Old_20261001090000", "手で置いた" });
 
             Assert.Equal(@"C:\RestorePlans\Release_20261013153000.tsv", path);
+        }
+
+        [Theory]
+        [InlineData("Release_20261013153000")] // 同じプロファイルが同じ秒に終わった
+        [InlineData("Another_20261013153000")] // 別のプロファイルが同じ秒に終わった（並びがプロファイル名の順になってしまう）
+        [InlineData("Release_20261013152959", "Another_20261013153000")]
+        public void 取り消し用の保存先_今ある計画のいちばん新しいものと同じ秒なら_その1秒後にする(params string[] existing)
+        {
+            string path = RestorePlan.PathForExecuted(@"C:\RestorePlans", "Release", new DateTime(2026, 10, 13, 15, 30, 0), existing);
+
+            Assert.Equal(@"C:\RestorePlans\Release_20261013153001.tsv", path);
+        }
+
+        [Fact]
+        public void 取り消し用の保存先_時計が戻っていても_いちばん新しいものより後になり_新しい順のいちばん上に来る()
+        {
+            var existing = new[] { "Another_20261013160000", "Release_20261013153000" };
+
+            string path = RestorePlan.PathForExecuted(@"C:\RestorePlans", "Release", new DateTime(2026, 10, 13, 15, 0, 0), existing); // 1時間戻った
+
+            Assert.Equal(@"C:\RestorePlans\Release_20261013160001.tsv", path);
+            string name = Path.GetFileNameWithoutExtension(path);
+            Assert.Equal(name, RestorePlan.NewestFirst(existing.Concat(new[] { name })).First());
         }
     }
 }

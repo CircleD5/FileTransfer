@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 
@@ -73,9 +74,22 @@ namespace FileTransfer2
         /// 実行した内容から作る取り消し用の計画の保存先（例：プロファイル Release → RestorePlansDir\Release_20261013153000.tsv）。
         /// 実行するたびに別のファイルにする（前の実行の取り消し用を上書きしない）。
         /// </summary>
-        public static string PathForExecuted(string restorePlansDir, string profileName, DateTime now)
+        /// <remarks>
+        /// <para>【順番はアプリが振る】名前の日時は、今ある計画（existingPlanNames。プロファイルは問わない）のいちばん新しいものより、必ず後にする。
+        /// 同じ秒に終わったときや、PC の時計を戻したときは、いちばん新しいものの1秒後にする（design.md 1-1 の K3）。</para>
+        /// <para>【理由】取り消しは、名前の日時で新しい順に並べ、いちばん上から実行する（NewestFirst）。
+        /// 時計の日時をそのまま使うと、別のプロファイルが同じ秒に終わったときは並びがプロファイル名の順になり、時計を戻したときは逆になる。</para>
+        /// <para>そのため、名前の日時は実際に終わった時刻と少しずれることがある。実際の時刻はログに残る。</para>
+        /// </remarks>
+        /// <param name="existingPlanNames">今ある取り消し用の計画の名前（拡張子なし）</param>
+        public static string PathForExecuted(string restorePlansDir, string profileName, DateTime now, IEnumerable<string> existingPlanNames)
         {
-            return Path.Combine(restorePlansDir, $"{profileName}_{now:yyyyMMddHHmmss}.tsv");
+            const string format = "yyyyMMddHHmmss";
+            string stamp = now.ToString(format);
+            string newest = existingPlanNames.Select(TimestampOf).Where(s => s != "").OrderByDescending(s => s, StringComparer.Ordinal).FirstOrDefault();
+            if (newest != null && string.CompareOrdinal(newest, stamp) >= 0)
+                stamp = DateTime.ParseExact(newest, format, CultureInfo.InvariantCulture).AddSeconds(1).ToString(format);
+            return Path.Combine(restorePlansDir, $"{profileName}_{stamp}.tsv");
         }
 
         /// <summary>

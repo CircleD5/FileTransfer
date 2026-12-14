@@ -126,6 +126,7 @@
   <ItemGroup>
     <Compile Include="AppConfigTests.cs" />
     <Compile Include="AutoRunnerTests.cs" />
+    <Compile Include="SingleInstanceTests.cs" />
     <Compile Include="BackupRestoreTests.cs" />
     <Compile Include="RestorePlanTests.cs" />
     <Compile Include="AvoidTests.cs" />

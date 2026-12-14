@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Abstractions;
+using System.Linq;
 using Xunit;
 using FileTransfer2;
 
@@ -131,6 +132,37 @@ namespace UT
 
             Assert.Equal("データ", File.ReadAllText(Path.Combine(snapshot, "data.txt")));
             Assert.False(File.Exists(snapshot + ".lock")); // 使い終わった印は残らない
+        }
+
+        [Fact]
+        public void 計画の保存_新しく作るときも上書きするときも_書きかけのtmpは残らない()
+        {
+            string dir = WorkPath("Profiles");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "plan.tsv");
+            var first = new TransferTask { Action = TransferAction.Copy, Source = @"C:\a", Destination = @"C:\b", Mode = TransferMode.FolderAsIs };
+            var second = new TransferTask { Action = TransferAction.Move, Source = @"C:\c", Destination = @"C:\d", Mode = TransferMode.FolderAsIs };
+
+            TaskFile.Save(path, new[] { first });
+            TaskFile.Save(path, new[] { second, first }); // 上書き（File.Replace は本物でしか確かめられない）
+
+            Assert.Equal(new[] { second.ToTsvLine(), first.ToTsvLine() }, TaskFile.Load(path).Select(task => task.ToTsvLine()));
+            Assert.Equal(new[] { path }, Directory.GetFiles(dir));
+        }
+
+        [Fact]
+        public void 計画の保存_前に落ちて残ったtmpがあっても_上書きして保存できる()
+        {
+            string dir = WorkPath("Profiles");
+            Directory.CreateDirectory(dir);
+            string path = Path.Combine(dir, "plan.tsv");
+            File.WriteAllText(path + TaskFile.TempSuffix, "書きかけ");
+            var task = new TransferTask { Action = TransferAction.Copy, Source = @"C:\a", Destination = @"C:\b", Mode = TransferMode.FolderAsIs };
+
+            TaskFile.Save(path, new[] { task });
+
+            Assert.Equal(task.ToTsvLine(), TaskFile.Load(path).Single().ToTsvLine());
+            Assert.False(File.Exists(path + TaskFile.TempSuffix));
         }
     }
 }

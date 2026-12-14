@@ -268,9 +268,12 @@ namespace FileTransfer2
             List<TransferTask> restoreTasks = RestorePlan.CreateFromExecuted(executed, _config, Directory.Exists);
             if (restoreTasks == null) return;
 
-            string restorePath = RestorePlan.PathForExecuted(_config.GetFullPath(_config.RestorePlansDir), baseName, DateTime.Now);
+            string restorePlansDir = _config.GetFullPath(_config.RestorePlansDir);
+            string restorePath;
             try
             {
+                IEnumerable<string> existing = Directory.GetFiles(restorePlansDir, "*.tsv").Select(Path.GetFileNameWithoutExtension);
+                restorePath = RestorePlan.PathForExecuted(restorePlansDir, baseName, DateTime.Now, existing);
                 TaskFile.Save(restorePath, restoreTasks);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
