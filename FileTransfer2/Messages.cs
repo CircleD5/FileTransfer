@@ -135,8 +135,8 @@ namespace FileTransfer2
         public string LeftFilesKept { get; set; }      // {0} 件数 {1} 残す先
         public string LeftFilesDeleted { get; set; }   // {0} 件数
         public string LeftFilesError { get; set; }
-        public string LeftFilesDestTooLong { get; set; } // {0} 残す先
-        public string LeftFilesNoteHeader { get; set; }  // 長すぎて元のパスの形で置けなかったときの一覧の1行目
+        public string LeftFilesDestTooLong { get; set; } // {0} 超える文字数 {1} いちばん長いパス
+        public string LeftFilesNoteHeader { get; set; }  // 残す先の 〇〇.txt の1行目（2行目は元の本番のパス）
         public string RestorePlanMoveError { get; set; }
         public string UnsavedProfileName { get; set; }
         public string DefaultNotFound { get; set; }

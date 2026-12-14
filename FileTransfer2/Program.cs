@@ -9,7 +9,7 @@ namespace FileTransfer2
     internal static class Program
     {
         /// <summary>メイン画面（予期しない例外をログに出すときに使う）</summary>
-        public static Form1 MainFormInstance { get; private set; }
+        public static MainForm MainFormInstance { get; private set; }
         private static AppConfig _config;
         /// <summary>ログファイルへの書き込み（log4net）</summary>
         private static readonly ILog Logger = LogManager.GetLogger(typeof(Program));
@@ -49,7 +49,7 @@ namespace FileTransfer2
             GlobalContext.Properties["LogDir"] = _config.GetFullPath(_config.LogDir);
             XmlConfigurator.Configure(new FileInfo(_config.SettingsFullPath));
 
-            MainFormInstance = new Form1(_config);
+            MainFormInstance = new MainForm(_config);
             Application.Run(MainFormInstance);
         }
 

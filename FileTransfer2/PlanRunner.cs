@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using log4net;
 
 namespace FileTransfer2
 {
@@ -43,6 +44,8 @@ namespace FileTransfer2
     /// </summary>
     public class PlanRunner
     {
+        private static readonly ILog Logger = LogManager.GetLogger(typeof(PlanRunner));
+
         private readonly AppConfig _config;
         private readonly Messages _msg;
         private readonly FileTransferEngine _engine;
@@ -214,6 +217,9 @@ namespace FileTransfer2
             }
             catch (Exception ex)
             {
+                // 1行の実行の境目なので、何の例外でもその行の失敗にして、計画を止める（ファイル操作の失敗は種類が多く、どれでも同じ扱いにするため）。
+                // 想定していない例外（プログラムの誤り）も、ここで止まるので本番を変え続けることはない。詳しい内容はログファイルに残す
+                Logger.Error(ex.Message, ex);
                 _log(Messages.Format(_msg.Run.RowFailed, lineNo, ex.Message));
                 return RowOutcome.Failed;
             }

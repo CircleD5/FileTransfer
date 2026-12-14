@@ -4,18 +4,19 @@ namespace FileTransfer2
 {
     /// <summary>
     /// settings.config の &lt;fileTransfer&gt; 要素。.NET 標準の設定セクション（System.Configuration）を使う。
-    ///
-    /// 必須かどうかと値の範囲は、プロパティに付けた属性で宣言する。チェックは .NET がしてくれるので、自前では書かない。
-    /// ・IsRequired = true        … 書かれていなければエラー
-    /// ・IntegerValidator         … 数字でない・範囲外ならエラー
-    /// ・StringValidator          … 空ならエラー
-    /// ・ここにない名前（書き間違い）もエラー
-    /// 誤りがあると ConfigurationErrorsException（ファイル名と行番号つき）になる。誤りは最初の1つだけが報告される。
-    ///
-    /// ※DefaultValue について：.NET は既定値もチェックにかけるため、チェックを付けた項目には、
-    ///   チェックを通る形だけの既定値を書いてある（書かないと、起動するたびにエラーになる）。
-    ///   すべて必須（IsRequired = true）なので、この既定値が実際に使われることはない。
     /// </summary>
+    /// <remarks>
+    /// <para>【チェック】必須かどうかと値の範囲は、プロパティに付けた属性で宣言する（チェックは .NET がするので、自前では書かない）。
+    /// 誤りがあると ConfigurationErrorsException（ファイル名と行番号つき）になる。報告されるのは最初の1つだけ。</para>
+    /// <list type="bullet">
+    /// <item>IsRequired = true：書かれていなければエラー</item>
+    /// <item>IntegerValidator：数字でない・範囲外ならエラー</item>
+    /// <item>StringValidator：空ならエラー</item>
+    /// <item>ここにない名前（書き間違い）もエラー</item>
+    /// </list>
+    /// <para>【DefaultValue について】.NET は既定値もチェックにかけるため、チェックを付けた項目には、チェックを通る形だけの既定値を書いてある
+    /// （書かないと、起動するたびにエラーになる）。すべて必須なので、この既定値が実際に使われることはない。</para>
+    /// </remarks>
     public class SettingsSection : ConfigurationSection
     {
         /// <summary>settings.config の中での要素名</summary>

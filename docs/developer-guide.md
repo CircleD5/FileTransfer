@@ -47,14 +47,15 @@ FileTransfer2\                 アプリ本体（.NET Framework 4.8 / WinForms�
   AppConfig.cs                 設定ファイルの読み込み（ConfigException）
   SettingsSection.cs           settings.config の項目の宣言（.NET 標準の設定セクション）
   Messages.cs                  文言（messages.json）の型
-  Form1.cs / Form1.Designer.cs 画面（タブ・中止・ログ・自動処理・取り消しの履歴・すべて確定）
+  MainForm.cs / MainForm.Designer.cs 画面（タブ・中止・ログ・自動処理・取り消しの履歴・すべて確定）
+  LeftFiles.cs                 取り消しで本番から外れたファイルを見つけ、残す・消す
   LeftFilesDialog.cs           取り消しで本番から外れたファイルを、残すか消すかを聞く画面
   PlanEditor.cs / .Designer.cs 計画の編集と実行の部品（一覧・プロファイル・実行ボタン）。2つのタブで1つずつ使う
   PlanRunner.cs                実行役（計画を上から順に実行する。アプリに1つ）
   FileTransferEngine.cs        1行分のファイル操作（コピー・移動・削除・配置・バックアップ・取り消し・確定）
   TransferTask.cs              1行分のデータ、計画の種類（PlanKind）、入力チェック、TSV との変換
   TaskFile.cs                  TSV ファイルの読み書き
-  RestorePlan.cs               取り消し用の計画を作る・並べる・確定の行を作る
+  RestorePlan.cs               取り消し用の計画を作る・並べる・分ける（取り消し待ち・外れたファイルの扱い待ち・完了）・確定の行を作る
   LogFiles.cs                  古いログの削除
   settings.config / messages.json / forbidden_paths.txt / deploy_keep.txt
                                設定ファイル（ビルドすると exe の横にコピーされる）
@@ -71,7 +72,7 @@ REVIEW.md                      レビューの指摘と判断、変更の記録
 ```
 Program ──読み込む──▶ AppConfig ──持つ──▶ Messages（文言）
    │
-   └─作る─▶ Form1（画面：タブ・中止・ログ・自動処理・取り消す）
+   └─作る─▶ MainForm（画面：タブ・中止・ログ・自動処理・取り消す）
               ├─ PlanRunner（実行役。1つだけ）─▶ FileTransferEngine.ProcessRow（1行ずつ）
               ├─ PlanEditor「ファイル操作」（PlanKind.FileOperation：コピー・移動・削除）
               ├─ PlanEditor「リリース」  （PlanKind.Release：配置・バックアップ）
@@ -90,10 +91,11 @@ Program ──読み込む──▶ AppConfig ──持つ──▶ Messages（�
 | `FileTransferEngine` | ファイル操作。何か変えたか（「変更なし」か）を返し、失敗したら例外を投げる | しない（`IFileSystem` を受け取るので、テストで偽物に差し替えられる） |
 | `TransferTask` | 1行分のデータ。計画の種類ごとの処理種別（`ActionsFor`）、入力チェック（`Validate`）と TSV 変換 | しない |
 | `PlanRunner` | 実行の流れ（上から順に、失敗・中止で止める、1度に1つ） | しない（画面にはイベントで知らせる） |
-| `TaskFile` / `RestorePlan` / `LogFiles` | ファイルの読み書き、計画の生成、ログの整理 | しない |
+| `TaskFile` / `RestorePlan` / `LogFiles` | ファイルの読み書き、計画の生成と分け方、ログの整理 | しない |
+| `LeftFiles` | 取り消しで本番から外れたファイルを見つけ、残す・消す | しない（`IFileSystem` を受け取る） |
 | `AppConfig` / `Messages` | 設定と文言 | しない |
 | `PlanEditor` | 一覧の編集、プロファイル、実行ボタン | する |
-| `Form1` | タブ・中止・ログ・自動処理・取り消す | する |
+| `MainForm` | タブ・中止・ログ・自動処理・取り消す | する |
 
 画面に依存しない部分は、ユニットテストで直接確かめられる。
 
@@ -108,7 +110,7 @@ Program.Main
   ├ AppConfig.CreateFolders
   │   （どこかで失敗したら ConfigException →「設定エラー」を表示して終了）
   ├ log4net の設定      settings.config の <log4net> を読む。出力先は LogDir
-  └ Form1
+  └ MainForm
       ├ PlanRunner を作る
       ├ PlanEditor.Setup（ファイル操作・リリース）  列・文言・プロファイルの一覧
       ├ 自動処理の準備、古いログの削除、取り消し用の計画の一覧
@@ -118,7 +120,7 @@ Program.Main
 ### 実行（一括・個別・自動処理・取り消すで共通）
 
 ```
-PlanEditor.btnExecuteAll_Click / ExecuteRowAsync、Form1.RunPlanFileAsync（自動処理）/ btnRestore_Click（取り消す）/ btnFinalize_Click（すべて確定）
+PlanEditor.btnExecuteAll_Click / ExecuteRowAsync、MainForm.RunPlanFileAsync（自動処理）/ btnRestore_Click（取り消す）/ btnFinalize_Click（すべて確定）
   ├ PlanRunner.RunAsync(計画, 計画の種類, 1件目の行番号, 状態を受け取る処理, 行の結果を入れる一覧)
   │   ├ 実行中なら何もしない（NotStarted）。始めたら RunningChanged で知らせる
   │   ├ 開始ログ・実行者
@@ -127,7 +129,7 @@ PlanEditor.btnExecuteAll_Click / ExecuteRowAsync、Form1.RunPlanFileAsync（自�
   │           ├ TransferTask.Validate        入力エラー（計画の種類に合わない処理種別を含む）なら InputError
   │           └ Task.Run(engine.ProcessRow)  何か変えたら Changed（完了）、何もしなかったら Unchanged（変更なし）、例外なら Failed
   │       → InputError / Failed なら、残りを「未実行」にして止める
-  └ PlanEditor.Executed イベント → Form1.SaveExecutedRestorePlan（リリースのタブだけ）
+  └ PlanEditor.Executed イベント → MainForm.SaveExecutedRestorePlan（リリースのタブだけ）
         実行した行から RestorePlansDir\プロファイル名_日時.tsv を作り、「取り消す」の一覧を作り直す
 ```
 
@@ -160,6 +162,13 @@ cmbProfiles_SelectedIndexChanged
 - ログファイルは log4net で書く。書式や出力のしかたは `settings.config` の `<log4net>`、出力先のフォルダは `LogDir`（`%property{LogDir}` で渡す）。
   - `deploy_history.log` は log4net を使わない。配置の記録（データ）なので、`FileTransferEngine` が `IFileSystem` で書く（ユニットテストで偽物のファイルシステムに差し替えられるように）。
   - 古いログの削除（`LogFiles.DeleteOld`）は自前。log4net の日付ごとのファイルは、日数での自動削除ができないため。
+
+## 5-1. 書き方のルール
+
+- **switch は選択肢を全部書く。** `default` で「残り全部」を受けない（enum に値を足したとき、黙って間違った動きになるため。C# は書き漏らしを警告しない）。`default` は、起こりえないときの例外だけにする。
+- **例外は、対処できるものだけを捕まえる。** ファイルの読み書きなら `IOException`・`UnauthorizedAccessException`（`PathTooLongException` は `IOException` の仲間）。`catch (Exception)` は境目だけにする（1行の実行を失敗にする `PlanRunner`）。それ以外の予期しない例外（プログラムの誤り）は、`Program.cs` の全体の受け皿がログに残す。
+- **既定値に頼る引数は、名前を付けて書く。** 例：`Directory.Delete(path, recursive: false)`、`File.Copy(from, to, overwrite: true)`。`Directory.CreateDirectory` には指定できるものがない（途中のフォルダも作り、すでにあってもエラーにしない）。.NET Framework の `File.Move` と `Directory.Move` には上書きの引数がなく、移す先があればエラーになる。
+- **コメントは話題ごとに分ける。** `<summary>` には「何をするか」を1〜2行。手順・理由・例は `<remarks>` に【手順】【理由】のような見出しを付けて書く（`<list>`・`<code>` を使う）。
 
 ## 6. 機能を足すとき
 

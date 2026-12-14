@@ -6,16 +6,19 @@ using System.Linq;
 namespace FileTransfer2
 {
     /// <summary>
-    /// リリース用の計画（バックアップ・配置だけでできたもの）から、取り消すための計画（取り消し）を作る。
-    ///
-    ///   リリース用                                      取り消し用（逆の順番）
-    ///   1. バックアップ D:\BizAppData → D:\ReleaseBackup\v1.2.0     2. 取り消し BackupDir\v1.2.0 → D:\App
-    ///   2. 配置 Release\v1.2.0\App → D:\App                 1. 取り消し D:\ReleaseBackup\v1.2.0 → D:\BizAppData
-    ///
-    /// コピー・移動・削除は取り消せないので、1行でも混ざっていたら作らない
-    /// （中途半端な取り消し用の計画があると、「完全に戻せる」と誤解されるため）。
-    /// 画面ではタブを分けているので混ざらないが、ここでも確かめておく（TSV を手で書いた場合など）。
+    /// 取り消し用の計画（RestorePlansDir\プロファイル名_日時.tsv）を作る・読む・並べる。
     /// </summary>
+    /// <remarks>
+    /// <para>【例】リリース用の計画から、逆の順番の取り消し用の計画を作る。</para>
+    /// <code>
+    /// リリース用                                              取り消し用（逆の順番）
+    /// 1. バックアップ D:\BizAppData → D:\ReleaseBackup\v1.2.0   2. 取り消し BackupDir\v1.2.0 → D:\App
+    /// 2. 配置 Release\v1.2.0\App → D:\App                      1. 取り消し D:\ReleaseBackup\v1.2.0 → D:\BizAppData
+    /// </code>
+    /// <para>【決まり】コピー・移動・削除は取り消せないので、1行でも混ざっていたら作らない
+    /// （中途半端な取り消し用の計画があると、「完全に戻せる」と誤解されるため）。
+    /// 画面ではタブを分けているので混ざらないが、ここでも確かめる（TSV を手で書いた場合など）。</para>
+    /// </remarks>
     public static class RestorePlan
     {
         /// <summary>
@@ -142,217 +145,45 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// 取り消し用の計画の1行について、取り消しで本番から外れたファイルの置き場所。なければ空。
-        ///   ・〇〇.left_日時：取り消しのときに、外れたファイルだけを元のパスの形で置いたもの（作りかけの .tmp も、中身があるので含める）
-        ///   ・〇〇.rolledback_日時：取り消しの途中で落ちて残った、取り消す直前の本番のコピー（中に要るものがあるかもしれないので、同じように聞く）
-        /// 外れたファイルがあるときだけ残っている（なければ、取り消しの最後に片付けている）。
+        /// RestorePlansDir の計画を、取り消しの履歴に使う形に分ける（ファイルは消さない。消すのは呼び出し元）。
         /// </summary>
-        public static List<string> RolledBackFoldersOf(TransferTask restoreTask, AppConfig config)
+        /// <remarks>
+        /// <list type="bullet">
+        /// <item>取り消すものが残っている計画：Pending（新しい順）。読み込めない計画も、消さずにここに入れる（理由は Errors）</item>
+        /// <item>取り消すものは残っていないが、本番から外れたファイルの扱いを決めていない計画：LeftTasks に行を入れる（答える前にアプリが落ちた）</item>
+        /// <item>何も残っていない計画（取り消し・確定が終わり、外れたファイルの扱いも決まった）：Completed</item>
+        /// </list>
+        /// </remarks>
+        public static PlanSet Classify(string restorePlansDir, AppConfig config, LeftFiles leftFiles, Func<string, bool> directoryExists)
         {
-            string snapshot = SnapshotOf(restoreTask, config);
-            string root = Path.GetDirectoryName(snapshot);
-            if (!Directory.Exists(root)) return new List<string>();
-            string name = Path.GetFileName(snapshot);
-            return Directory.GetDirectories(root, name + FileTransferEngine.LeftFolderMark + "_*")
-                            .Concat(Directory.GetDirectories(root, name + ".rolledback_*"))
-                            .Where(dir => !dir.EndsWith(".deleting", StringComparison.OrdinalIgnoreCase))
-                            .OrderBy(dir => dir, StringComparer.OrdinalIgnoreCase)
-                            .ToList();
-        }
-
-        /// <summary>
-        /// 取り消しで本番から外れたファイルの一覧（残すか消すかを聞く画面に出す1行ずつ）。
-        /// 取り消しのときに作った一覧（〇〇.left_日時.txt）を読む。一覧がなければ（取り消しの途中で落ちたなど）、
-        /// フォルダの中のファイルを全部「unknown（確かめていない）」として出す（要るかどうか分からないため）。
-        /// </summary>
-        public static List<string> LeftFileLinesOf(string rolledBackFolder, TransferTask restoreTask, AppConfig config, Messages msg)
-        {
-            string target = ToFullPath(restoreTask.Destination, config);
-            var result = new List<string>();
-            string listPath = rolledBackFolder + FileTransferEngine.LeftFilesSuffix;
-            if (File.Exists(listPath))
+            var set = new PlanSet();
+            var pending = new List<string>();
+            foreach (string path in Directory.GetFiles(restorePlansDir, "*.tsv"))
             {
-                // 1行目 #base：置き場所の中で、元のパスを付けた部分（D\App など。付けていなければ空）
-                string baseFolder = "";
-                foreach (string line in File.ReadAllLines(listPath))
+                string name = Path.GetFileNameWithoutExtension(path);
+                List<TransferTask> tasks;
+                try
                 {
-                    string[] parts = line.Split('\t');
-                    if (parts.Length != 2) continue;
-                    if (parts[0] == FileTransferEngine.LeftFilesBaseMark)
-                    {
-                        baseFolder = parts[1];
-                        continue;
-                    }
-                    string kind;
-                    if (parts[0] == FileTransferEngine.LeftFileAdded) kind = msg.Transfer.LeftFileAdded;
-                    else kind = msg.Transfer.LeftFileChanged;
-                    result.Add(Messages.Format(msg.Ui.LeftFileLine, kind, Path.Combine(target, parts[1]), Path.Combine(rolledBackFolder, baseFolder, parts[1])));
+                    tasks = TaskFile.Load(path);
                 }
-                return result;
-            }
-            foreach (string file in Directory.GetFiles(rolledBackFolder, "*", SearchOption.AllDirectories))
-            {
-                string relative = file.Substring(rolledBackFolder.Length).TrimStart('\\');
-                // 〇〇.left_日時 の中は、元のパスの形（D\App\…）になっているので、元の場所を出すときは外す
-                string prefix = FileTransferEngine.OriginalPathFolder(target) + "\\";
-                if (relative.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) relative = relative.Substring(prefix.Length);
-                result.Add(Messages.Format(msg.Ui.LeftFileLine, msg.Transfer.LeftFileUnknown, Path.Combine(target, relative), file));
-            }
-            return result;
-        }
-
-        /// <summary>
-        /// 取り消し用の計画の行について、取り消しで本番から外れたファイルの置き場所を集める（置き場所ごとに1つ）。
-        /// 同じリリース・同じ本番の行が、別の計画にもあることがある（取り消して、もう一度配置して、また取り消した）ので、同じ置き場所は1回だけ。
-        /// </summary>
-        public static List<LeftFolder> LeftFoldersOf(IEnumerable<TransferTask> restoreTasks, AppConfig config)
-        {
-            var result = new List<LeftFolder>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (TransferTask task in restoreTasks)
-            {
-                foreach (string folder in RolledBackFoldersOf(task, config))
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
                 {
-                    if (seen.Add(folder)) result.Add(new LeftFolder { Folder = folder, Task = task, Target = ToFullPath(task.Destination, config) });
+                    set.Errors.Add(ex.Message);
+                    set.Tasks[name] = new List<TransferTask>();
+                    pending.Add(name);
+                    continue;
                 }
-            }
-            return result;
-        }
 
-        /// <summary>
-        /// 置き場所の中のファイルと、残す先での相対パス（元のパスの形：D\App\Logs\a.log）の組。
-        /// 〇〇.left_日時 の中は、ふつうはもう元のパスの形になっている。なっていないもの（長すぎて付けなかった、途中で落ちて残った 〇〇.rolledback_日時）は、ここで付ける。
-        /// </summary>
-        public static List<Tuple<string, string>> LeftFilesIn(LeftFolder left)
-        {
-            string prefix = FileTransferEngine.OriginalPathFolder(left.Target);
-            var result = new List<Tuple<string, string>>();
-            foreach (string file in Directory.GetFiles(left.Folder, "*", SearchOption.AllDirectories))
-            {
-                string relative = file.Substring(left.Folder.Length).TrimStart('\\');
-                if (!relative.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase)) relative = Path.Combine(prefix, relative);
-                result.Add(Tuple.Create(file, relative));
-            }
-            return result;
-        }
-
-        /// <summary>
-        /// 本番から外れたファイルを「残す」ときの移す先（LeftFilesDir\取り消した日時。まだないフォルダ）。
-        /// 新しいフォルダにするので、前に残したものとぶつからない（同じ秒なら連番を付ける）。
-        /// </summary>
-        public static string NewLeftFilesDestination(AppConfig config, DateTime now)
-        {
-            string root = config.GetFullPath(config.LeftFilesDir);
-            string path = Path.Combine(root, now.ToString("yyyyMMdd_HHmmss"));
-            for (int counter = 2; Directory.Exists(path) || File.Exists(path); counter++)
-                path = Path.Combine(root, now.ToString("yyyyMMdd_HHmmss") + "_" + counter);
-            return path;
-        }
-
-        /// <summary>
-        /// 本番から外れたファイルを、残す先（destination。NewLeftFilesDestination で作った、まだないフォルダ）に移し、
-        /// 空になった置き場所と一覧を消す。移した数を返す。
-        /// 置く場所は、ふつうは元のパスの形（destination\D\App\Logs\a.log）。パスが長すぎて置けない本番の分は、
-        /// destination\〇〇（バックアップと同じ英数字12桁）\Logs\a.log に置き、元の場所を destination\〇〇.txt に書く
-        /// （それでも長すぎるファイルは、〇〇\連番_ファイル名 にする）。止まったり、なくなったりするより、置き方を変える方を選ぶ。
-        /// 移す前に、全部のファイルの置き場所を決めておく。残す先そのものが長すぎて置けないときは、何も移さずに例外を投げる。
-        /// 置き場所を書いた一覧は、移す前に書く（途中で落ちても、移したものの元の場所が分かる。移していないものは、次に起動したときにまた聞く）。
-        /// </summary>
-        public static int MoveLeftFiles(IEnumerable<LeftFolder> folders, string destination, Messages msg)
-        {
-            // 残す先そのものが長すぎないか（いちばん短い置き方 destination\〇〇\連番.拡張子 でも置けないなら、何もしない）
-            string shortest = Path.Combine(destination, new string('x', 12), "99999_x.xxxxxxxxxx");
-            if (!FitsPathLength(shortest))
-                throw new PathTooLongException(Messages.Format(msg.Profile.LeftFilesDestTooLong, destination));
-
-            var moves = new List<Tuple<string, string>>();               // 置き場所のファイル → 移す先
-            var notes = new Dictionary<string, List<string>>();          // 元の場所を書く一覧 → 行（置いた場所\t元の場所）
-            var planned = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (LeftFolder left in folders)
-            {
-                string prefix = FileTransferEngine.OriginalPathFolder(left.Target);
-                string id = FileTransferEngine.SnapshotName(left.Target);
-                List<Tuple<string, string>> files = LeftFilesIn(left);
-                // この本番の分が、どれも元のパスの形で置けるか（置けないものが1つでもあれば、この本番の分は全部 〇〇\… に置く。分かれると探しにくいため）
-                bool asOriginal = files.All(file => FitsPathLength(Path.Combine(destination, file.Item2)) && !planned.Contains(Path.Combine(destination, file.Item2)));
-                foreach (Tuple<string, string> file in files)
+                if (HasAnythingToUndo(tasks, config, directoryExists))
                 {
-                    string to = Path.Combine(destination, file.Item2);
-                    if (!asOriginal)
-                    {
-                        string relative = file.Item2.Substring(prefix.Length).TrimStart('\\'); // 本番の中での場所（Logs\a.log）
-                        to = Path.Combine(destination, id, relative);
-                        if (!FitsPathLength(to) || planned.Contains(to))
-                            to = Path.Combine(destination, id, (moves.Count + 1) + "_" + Path.GetFileName(relative));
-                        if (!FitsPathLength(to))
-                            to = Path.Combine(destination, id, (moves.Count + 1) + ShortExtension(relative));
-                        string note = Path.Combine(destination, id + ".txt");
-                        if (!notes.ContainsKey(note)) notes[note] = new List<string>();
-                        notes[note].Add(to.Substring(destination.Length + 1) + "\t" + Path.Combine(left.Target, relative));
-                    }
-                    planned.Add(to);
-                    moves.Add(Tuple.Create(file.Item1, to));
+                    set.Tasks[name] = tasks;
+                    pending.Add(name);
                 }
+                else if (leftFiles.Find(tasks).Count > 0) set.LeftTasks.AddRange(tasks);
+                else set.Completed.Add(path);
             }
-
-            Directory.CreateDirectory(destination);
-            foreach (KeyValuePair<string, List<string>> note in notes)
-            {
-                var noteLines = new List<string> { msg.Profile.LeftFilesNoteHeader };
-                noteLines.AddRange(note.Value);
-                File.WriteAllLines(note.Key, noteLines, new System.Text.UTF8Encoding(false));
-            }
-            foreach (Tuple<string, string> move in moves)
-            {
-                Directory.CreateDirectory(Path.GetDirectoryName(move.Item2));
-                File.Move(move.Item1, move.Item2);
-            }
-            foreach (LeftFolder left in folders) DeleteLeftFolder(left);
-            return moves.Count;
-        }
-
-        /// <summary>
-        /// パスの長さが、.NET Framework で扱える長さに収まるか（ファイルは 259 文字、入れるフォルダは 247 文字まで）。
-        /// </summary>
-        private static bool FitsPathLength(string filePath)
-        {
-            return filePath.Length <= FileTransferEngine.MaxFilePathLength && Path.GetDirectoryName(filePath).Length <= FileTransferEngine.MaxFolderPathLength;
-        }
-
-        /// <summary>
-        /// 拡張子（短いものだけ。長すぎる拡張子は付けない）。
-        /// </summary>
-        private static string ShortExtension(string path)
-        {
-            string extension = Path.GetExtension(path);
-            return extension.Length <= 11 ? extension : "";
-        }
-
-        /// <summary>
-        /// 本番から外れたファイルを、置き場所ごと消す。消した数を返す。
-        /// </summary>
-        public static int DeleteLeftFiles(IEnumerable<LeftFolder> folders)
-        {
-            int deleted = 0;
-            foreach (LeftFolder left in folders)
-            {
-                deleted += Directory.GetFiles(left.Folder, "*", SearchOption.AllDirectories).Length;
-                DeleteLeftFolder(left);
-            }
-            return deleted;
-        }
-
-        /// <summary>
-        /// 置き場所（中のファイルも）と、その一覧を消す。読み取り専用のファイルも消せるよう、属性を戻してから消す。
-        /// 一覧は、置き場所を消した後に消す（間で落ちても、残るのは一覧だけ。次の確定で消える）。
-        /// </summary>
-        private static void DeleteLeftFolder(LeftFolder left)
-        {
-            foreach (string file in Directory.GetFiles(left.Folder, "*", SearchOption.AllDirectories))
-                File.SetAttributes(file, FileAttributes.Normal);
-            Directory.Delete(left.Folder, true);
-            string list = left.Folder + FileTransferEngine.LeftFilesSuffix;
-            if (File.Exists(list)) File.Delete(list);
+            set.Pending = NewestFirst(pending);
+            return set;
         }
 
         /// <summary>
@@ -411,15 +242,19 @@ namespace FileTransfer2
     }
 
     /// <summary>
-    /// 取り消しで本番から外れたファイルの置き場所1つ（〇〇.left_日時、または取り消しの途中で落ちて残った 〇〇.rolledback_日時）。
+    /// RestorePlan.Classify の結果。
     /// </summary>
-    public class LeftFolder
+    public class PlanSet
     {
-        /// <summary>置き場所のフォルダ</summary>
-        public string Folder { get; set; }
-        /// <summary>取り消した行（取り消し用の計画の行）</summary>
-        public TransferTask Task { get; set; }
-        /// <summary>戻した本番のフォルダ（絶対パス）</summary>
-        public string Target { get; set; }
+        /// <summary>取り消すものが残っている計画の名前（新しい順）</summary>
+        public List<string> Pending { get; set; } = new List<string>();
+        /// <summary>Pending の計画の中身（名前 → 行。読み込めなかった計画は空）</summary>
+        public Dictionary<string, List<TransferTask>> Tasks { get; } = new Dictionary<string, List<TransferTask>>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>本番から外れたファイルの扱いを決めていない計画の行</summary>
+        public List<TransferTask> LeftTasks { get; } = new List<TransferTask>();
+        /// <summary>完了した（何も残っていない）計画のファイル</summary>
+        public List<string> Completed { get; } = new List<string>();
+        /// <summary>読み込めなかった計画の理由</summary>
+        public List<string> Errors { get; } = new List<string>();
     }
 }

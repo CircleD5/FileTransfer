@@ -138,6 +138,7 @@
     <Compile Include="Helpers\AppDriver.cs" />
     <Compile Include="Helpers\DiskFullFileSystem.cs" />
     <Compile Include="Helpers\TempConfigFiles.cs" />
+    <Compile Include="LeftFilesTests.cs" />
     <Compile Include="LogFilesTests.cs" />
     <Compile Include="PlanRunnerTests.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />

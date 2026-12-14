@@ -179,10 +179,12 @@ namespace UT
             Assert.Contains(Path.Combine(data, "data.txt"), text);
             Assert.DoesNotContain("App.exe", text);
 
-            // 残すと、決まった場所（LeftFilesDir\取り消した日時）に、元のパスの形で移る。本番はリリース前のまま
+            // 残すと、決まった場所（LeftFilesDir\取り消した日時\本番ごとの英数字12桁）に、本番と同じ形で移る。本番はリリース前のまま
             string kept = Directory.GetDirectories(_app.Config.LeftFilesDir).Single();
             Assert.Contains(kept, text);                                                 // 移す先は、画面に出ている
-            Assert.Equal("リリース後", File.ReadAllText(Path.Combine(kept, FileTransferEngine.OriginalPathFolder(data), "data.txt")));
+            string id = FileTransferEngine.SnapshotName(data);
+            Assert.Equal("リリース後", File.ReadAllText(Path.Combine(kept, id, "data.txt")));
+            Assert.Equal(data, File.ReadAllLines(Path.Combine(kept, id + LeftFiles.ListSuffix))[1]); // 元の本番の場所
             Assert.Equal("リリース前", File.ReadAllText(Path.Combine(data, "data.txt")));
             Assert.Empty(Directory.GetDirectories(backupRoot, "*.left_*"));
 
@@ -278,7 +280,7 @@ namespace UT
             // 「はい」なら消え、取り消し用の計画も完了として消える
             _app.AnswerLeftFiles(delete: true);
             Assert.Empty(Directory.GetFiles(_app.Config.BackupDir, "order.csv", SearchOption.AllDirectories));
-            Assert.Empty(Directory.GetFiles(_app.Config.BackupDir, "*" + FileTransferEngine.LeftFilesSuffix, SearchOption.AllDirectories));
+            Assert.Empty(Directory.GetFiles(_app.Config.BackupDir, "*" + LeftFiles.ListSuffix, SearchOption.AllDirectories));
             Assert.False(Directory.Exists(_app.Config.LeftFilesDir));                // 残していない
             Assert.Empty(Directory.GetFiles(_app.Config.RestorePlansDir, "*.tsv", SearchOption.AllDirectories));
             Assert.Equal(0, _app.HistoryRowCount);

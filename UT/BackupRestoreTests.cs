@@ -217,17 +217,17 @@ namespace UT
 
             Assert.Equal("リリース前", Read($@"{Data}\data.txt"));
             Assert.False(_fs.File.Exists($@"{Data}\new.txt"));
-            // 本番から外れたファイル（リリース後に増えた・変わったもの）だけが、元のパスの形で残っている
+            // 本番から外れたファイル（リリース後に増えた・変わったもの）だけが、本番と同じ形で残っている
             string left = _fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".left_*").Single();
-            Assert.Equal("リリース後に増えた", Read(Path.Combine(left, @"D\BizAppData\new.txt")));
-            Assert.Equal("リリース後", Read(Path.Combine(left, @"D\BizAppData\data.txt")));
-            Assert.False(_fs.File.Exists(Path.Combine(left, @"D\BizAppData\sub\a.txt")));                   // 変わっていないものは置かない
+            Assert.Equal("リリース後に増えた", Read(Path.Combine(left, "new.txt")));
+            Assert.Equal("リリース後", Read(Path.Combine(left, "data.txt")));
+            Assert.False(_fs.File.Exists(Path.Combine(left, @"sub\a.txt")));                                  // 変わっていないものは置かない
             Assert.Empty(_fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".rolledback_*")); // 丸ごとのコピーは片付ける
-            // 一覧（1行目は元のパスを付けた部分）を残し、ログで知らせる
-            string[] list = _fs.File.ReadAllLines(left + FileTransferEngine.LeftFilesSuffix);
-            Assert.Equal(@"#base	D\BizAppData", list[0]);
+            // 一覧（1行目は戻した本番のパス）を残し、ログで知らせる
+            string[] list = _fs.File.ReadAllLines(left + LeftFiles.ListSuffix);
+            Assert.Equal("#target\t" + Data, list[0]);
             Assert.Equal(new[] { "add\tnew.txt", "modify\tdata.txt" }, list.Skip(1).OrderBy(line => line).ToArray());
-            Assert.Contains(_log, line => line.Contains(Path.Combine(left, @"D\BizAppData")));
+            Assert.Contains(_log, line => line.Contains(left));
             Assert.Contains(_log, line => line.Contains(@"D:\BizAppData\new.txt") && line.Contains(_msg.Transfer.LeftFileAdded));
             Assert.Contains(_log, line => line.Contains(@"D:\BizAppData\data.txt") && line.Contains(_msg.Transfer.LeftFileChanged));
         }
@@ -241,20 +241,20 @@ namespace UT
             Restore();
 
             string left = _fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".left_*").Single();
-            Assert.Equal(new[] { "add\tnew.txt" }, _fs.File.ReadAllLines(left + FileTransferEngine.LeftFilesSuffix).Skip(1));
+            Assert.Equal(new[] { "add\tnew.txt" }, _fs.File.ReadAllLines(left + LeftFiles.ListSuffix).Skip(1));
         }
 
         [Fact]
-        public void 取り消し_元のパスを付けると長すぎるときは_付けずに置く()
+        public void 取り消し_事前チェックを通る長さなら_外れたファイルの置き場所も長さで止まらない()
         {
             Backup();
-            string longName = new string('x', 186) + ".txt"; // 取り消しの事前チェックは通るが、元のパス（D\BizAppData）を付けると上限を超える長さ
+            // 取り消しの事前チェック（〇〇.rolledback_日時_連番 の下に置く長さ）をちょうど通る名前
+            string longName = new string('x', FileTransferEngine.MaxFilePathLength - (LongestSnapshot + "\\").Length - 4) + ".txt";
             _fs.AddFile(Path.Combine(Data, longName), new MockFileData("長い名前"));
 
             Restore();
 
             string left = _fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".left_*").Single();
-            Assert.Equal("#base\t", _fs.File.ReadAllLines(left + FileTransferEngine.LeftFilesSuffix)[0]);
             Assert.Equal("長い名前", Read(Path.Combine(left, longName)));
         }
 
@@ -282,7 +282,7 @@ namespace UT
             Assert.Empty(_fs.Directory.GetDirectories(Root, "*.deleting")); // 片付けの途中のものも残らない
             // 取り消す直前の状態は本番と同じなので、要らない（利用者が知らなくてよい）
             Assert.Empty(_fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".rolledback_*"));
-            Assert.Empty(_fs.Directory.GetFiles(Root, "*" + FileTransferEngine.LeftFilesSuffix));
+            Assert.Empty(_fs.Directory.GetFiles(Root, "*" + LeftFiles.ListSuffix));
             Assert.Contains(_log, line => line.Contains(Messages.Format(_msg.Transfer.RestoreNoLeftFiles, 1)));
         }
 

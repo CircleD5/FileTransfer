@@ -103,13 +103,15 @@ namespace FileTransfer2
 
         /// <summary>
         /// 一覧（DataGridView）の列を作る。列の見出しは messages.json から取る。
-        /// リリースでは、モード（処理種別ごとに1つしかない）と日付付与（使えない）の列は出さない。
-        /// また、リリースでは列を役割の名前にし、バックアップ先の列を足す（1つの列に1つの意味だけを持たせるため）。
-        ///   新しい版（SourceColumn）・対象＝本番のフォルダ（DestColumn）・バックアップ先（BackupColumn）
-        ///   配置：新しい版 → 対象。バックアップ先は自動（BackupDir\リリース番号）で、表示するだけ
-        ///   バックアップ：対象 → バックアップ先。新しい版は使わない
-        /// 保存するファイル（TSV）の形は変えず、画面と TransferTask の間で付け替える（ReadTask・LoadRows）。
         /// </summary>
+        /// <remarks>
+        /// <para>【リリースのタブ】モード（処理種別ごとに1つしかない）と日付付与（使えない）の列は出さず、列を役割の名前にして、バックアップ先の列を足す。</para>
+        /// <list type="bullet">
+        /// <item>配置：新しい版（SourceColumn）→ 対象＝本番のフォルダ（DestColumn）。バックアップ先（BackupColumn）は自動（BackupDir\リリース番号）で、表示するだけ</item>
+        /// <item>バックアップ：対象 → バックアップ先。新しい版は使わない</item>
+        /// </list>
+        /// <para>【理由】1つの列に1つの意味だけを持たせるため。保存するファイル（TSV）の形は変えず、画面と TransferTask の間で付け替える（ReadTask・LoadRows）。</para>
+        /// </remarks>
         private void SetupDataGridView()
         {
             dgvTasks.AutoGenerateColumns = false;
@@ -304,7 +306,7 @@ namespace FileTransfer2
                     string releaseId = FileTransferEngine.ReleaseIdOf(FileTransferEngine.ToFullPath(source.ToString(), _config));
                     if (!string.IsNullOrEmpty(releaseId)) backup = FileTransferEngine.DeployBackupRoot(_config, releaseId);
                 }
-                catch (Exception)
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
                 {
                     // パスとして読めない（使えない文字があるなど）：空のままにする。実行すると入力エラーで知らせる
                 }
@@ -718,7 +720,7 @@ namespace FileTransfer2
                 _currentProfile = profileName;
                 SetDirty(false);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 _log(Messages.Format(_msg.Profile.LoadFailed, ex.Message));
             }
@@ -788,7 +790,7 @@ namespace FileTransfer2
                 TaskFile.Save(filePath, GetTaskRows().Select(ReadTask));
                 _log(Messages.Format(_msg.Profile.SaveSuccess, Path.GetFileName(filePath)));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 string message = Messages.Format(_msg.Profile.SaveError, ex.Message);
                 _log(message);

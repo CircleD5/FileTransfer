@@ -16,32 +16,40 @@ namespace FileTransfer2
     /// ファイル操作の自動処理、リリースの「取り消す」（取り消し用の計画の作成と実行）。
     /// 実行はすべて、アプリに1つの実行役（PlanRunner）を通す（2つの実行が同時に動かないように）。
     /// </summary>
-    public partial class Form1 : Form
+    public partial class MainForm : Form
     {
         /// <summary>ログファイルへの書き込み（log4net）</summary>
-        private static readonly ILog Logger = LogManager.GetLogger(typeof(Form1));
+        private static readonly ILog Logger = LogManager.GetLogger(typeof(MainForm));
 
         private readonly AppConfig _config;
         private readonly Messages _msg;   // 画面やログに出す文言（_config.Msg の短縮）
         private readonly PlanRunner _runner;
+        private readonly LeftFiles _leftFiles; // 取り消しで本番から外れたファイル
         private Timer _autoRunTimer;
 
-        private List<string> _pendingPlans = new List<string>();              // まだ取り消していない計画の名前（新しい順）
-        private List<TransferTask> _leftTasks = new List<TransferTask>();     // 取り消し済みで、本番から外れたファイルの扱いを決めていない計画の行（履歴には出さない）
-        private string _newestPlan = "";                                     // いちばん新しい取り消し用の計画の名前（なければ ""。次に取り消すもの）
-        private List<TransferTask> _newestTasks = new List<TransferTask>(); // その中身
+        // 取り消しの履歴（RefreshRestoreHistory で作り直す）
+        private List<string> _pendingPlans = new List<string>();                  // まだ取り消していない計画の名前（新しい順）
+        private Dictionary<string, List<TransferTask>> _planTasks = new Dictionary<string, List<TransferTask>>(); // その中身
+        private List<TransferTask> _leftTasks = new List<TransferTask>();         // 本番から外れたファイルの扱いを決めていない計画の行（履歴には出さない）
+
+        /// <summary>次に取り消す計画の名前（なければ ""）</summary>
+        private string NewestPlan => _pendingPlans.Count > 0 ? _pendingPlans[0] : "";
+        /// <summary>次に取り消す計画の行（なければ空）</summary>
+        private List<TransferTask> NewestTasks => _pendingPlans.Count > 0 ? _planTasks[_pendingPlans[0]] : new List<TransferTask>();
 
         /// <summary>
         /// 画面を作る。実行役と2つのタブの一覧を準備し、自動処理・古いログの整理・取り消し用の計画の一覧を用意して、
         /// DefaultProfile が設定されていれば「ファイル操作」タブに読み込む。
         /// </summary>
-        public Form1(AppConfig config)
+        public MainForm(AppConfig config)
         {
             InitializeComponent();
 
             _config = config;
             _msg = config.Msg;
-            _runner = new PlanRunner(_config, new FileTransferEngine(WriteLog, _config, new FileSystem()), WriteLog);
+            var fileSystem = new FileSystem();
+            _runner = new PlanRunner(_config, new FileTransferEngine(WriteLog, _config, fileSystem), WriteLog);
+            _leftFiles = new LeftFiles(_config, fileSystem);
             _runner.RunningChanged += runner_RunningChanged;
             _runner.ProgressChanged += text => lblProgress.Text = text;
 
@@ -60,7 +68,7 @@ namespace FileTransfer2
             btnFinalize.Click += btnFinalize_Click;
             // 前回、本番から外れたファイルの扱いを決める前にアプリが落ちていたら、画面が出たところで聞く
             Shown += (sender, e) => AskLeftFiles();
-            FormClosing += Form1_FormClosing;
+            FormClosing += MainForm_FormClosing;
 
             InitializeAutoRun();
             DeleteOldLogs();
@@ -140,7 +148,7 @@ namespace FileTransfer2
                 int deleted = LogFiles.DeleteOld(_config.GetFullPath(_config.LogDir), _config.LogRetentionDays, DateTime.Today);
                 if (deleted > 0) WriteLog(Messages.Format(_msg.Run.LogsDeleted, _config.LogRetentionDays, deleted));
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 // 古いログが消せなくても、アプリは使えるので止めない
                 WriteLog(Messages.Format(_msg.Run.LogsDeleteFailed, ex.Message));
@@ -196,12 +204,16 @@ namespace FileTransfer2
 
         /// <summary>
         /// アプリを閉じようとしたとき：実行中なら閉じさせない。次の場合は確認し、「いいえ」なら閉じない。
-        ///   ・どちらかのタブに未保存の変更がある
-        ///   ・まだ確定していないリリース（取り消しの履歴の「次に取り消す」「取り消し待ち」）がある
-        ///     確定し忘れて、バックアップが容量を使い続けないように知らせる。作業を途中でやめることもあるので、閉じるのは止めない
-        ///     （閉じてもバックアップと履歴は残り、次に起動したときに、取り消すことも確定することもできる）
         /// </summary>
-        private void Form1_FormClosing(object sender, FormClosingEventArgs e)
+        /// <remarks>
+        /// <list type="bullet">
+        /// <item>どちらかのタブに未保存の変更がある</item>
+        /// <item>まだ確定していないリリース（取り消しの履歴の「次に取り消す」「取り消し待ち」）がある</item>
+        /// </list>
+        /// <para>【理由】確定し忘れて、バックアップが容量を使い続けないように知らせる。作業を途中でやめることもあるので、閉じるのは止めない
+        /// （閉じてもバックアップと履歴は残り、次に起動したときに、取り消すことも確定することもできる）。</para>
+        /// </remarks>
+        private void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
             if (_runner.IsRunning)
             {
@@ -259,7 +271,7 @@ namespace FileTransfer2
             {
                 TaskFile.Save(restorePath, restoreTasks);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 WriteLog(Messages.Format(_msg.Profile.RestorePlanSaveError, ex.Message));
                 return;
@@ -269,60 +281,34 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// 取り消しの履歴を作り直す（新しいものが上）。履歴に出すのは、まだ取り消していない計画だけ。
-        ///   ・いちばん上の計画の行は「次に取り消す」（色付き）。それより古いものは「取り消し待ち」
-        ///   ・取り消すものが残っていない計画（全部取り消した・確定した）は、出さない
-        ///     - 本番から外れたファイルの扱いを決めていれば、完了なので、ここで消す（何をしたかはログに残っている）
-        ///     - 決めていなければ（答える前にアプリが落ちた）、消さずに覚えておき、AskLeftFiles で聞く
-        /// 「取り消す」で実行するのは、いつもいちばん上の計画だけ（Ctrl+Z と同じく、新しいものから順に取り消す）。
-        /// 「すべて確定」で使うので、まだ取り消していない計画の名前を、新しい順に覚えておく。
+        /// 取り消しの履歴を作り直す（新しいものが上）。完了した計画は、ここで消す。
         /// </summary>
+        /// <remarks>
+        /// <para>履歴に出すのは、まだ取り消していない計画だけ。いちばん上の計画の行は「次に取り消す」（色付き）、それより古いものは「取り消し待ち」。</para>
+        /// <para>「取り消す」で実行するのは、いつもいちばん上の計画だけ（Ctrl+Z と同じく、新しいものから順に取り消す）。</para>
+        /// <para>分け方は RestorePlan.Classify。何をいつしたかはログに残っているので、完了した計画のファイルは残さない。</para>
+        /// </remarks>
         private void RefreshRestoreHistory()
         {
-            string dir = _config.GetFullPath(_config.RestorePlansDir);
+            PlanSet plans = RestorePlan.Classify(_config.GetFullPath(_config.RestorePlansDir), _config, _leftFiles, Directory.Exists);
+            foreach (string error in plans.Errors) WriteLog(Messages.Format(_msg.Profile.LoadFailed, error));
+            foreach (string path in plans.Completed) DeleteCompletedPlan(path);
 
-            var pending = new List<string>();
-            _leftTasks = new List<TransferTask>();
-            foreach (string path in Directory.GetFiles(dir, "*.tsv"))
-            {
-                List<TransferTask> tasks;
-                try
-                {
-                    tasks = TaskFile.Load(path);
-                }
-                catch (Exception ex)
-                {
-                    // 読み込めない計画は消さずに、取り消し待ちとして出す（読み込めない理由はログに出る）
-                    WriteLog(Messages.Format(_msg.Profile.LoadFailed, ex.Message));
-                    pending.Add(Path.GetFileNameWithoutExtension(path));
-                    continue;
-                }
-                if (RestorePlan.HasAnythingToUndo(tasks, _config, Directory.Exists)) pending.Add(Path.GetFileNameWithoutExtension(path));
-                else if (RestorePlan.LeftFoldersOf(tasks, _config).Count > 0) _leftTasks.AddRange(tasks);
-                else DeleteCompletedPlan(path);
-            }
-
-            _pendingPlans = RestorePlan.NewestFirst(pending);
-            _newestPlan = "";
-            _newestTasks = new List<TransferTask>();
+            _pendingPlans = plans.Pending;
+            _planTasks = plans.Tasks;
+            _leftTasks = plans.LeftTasks;
             dgvRestore.Rows.Clear();
-            foreach (string name in _pendingPlans)
+            for (int i = 0; i < _pendingPlans.Count; i++)
             {
-                bool isNewest = _newestPlan == "";
-                List<TransferTask> tasks = LoadRestorePlan(Path.Combine(dir, name + ".tsv"));
-                if (isNewest)
-                {
-                    _newestPlan = name;
-                    _newestTasks = tasks;
-                }
-                AddHistoryRows(name, tasks, isNewest ? _msg.Status.UndoNext : _msg.Status.UndoWaiting, isNewest ? Color.LightYellow : Color.Empty);
+                bool isNewest = i == 0;
+                AddHistoryRows(_pendingPlans[i], _planTasks[_pendingPlans[i]], isNewest ? _msg.Status.UndoNext : _msg.Status.UndoWaiting, isNewest ? Color.LightYellow : Color.Empty);
             }
             dgvRestore.ClearSelection();
             UpdateRestoreButton();
         }
 
         /// <summary>
-        /// 完了した計画（何も残っていない）を消す。消せなければログで知らせる（次に履歴を作り直すときに、また消してみる）。
+        /// 完了した計画を消す。消せなければログで知らせる（次に履歴を作り直すときに、また消してみる）。
         /// </summary>
         private void DeleteCompletedPlan(string planPath)
         {
@@ -330,7 +316,7 @@ namespace FileTransfer2
             {
                 File.Delete(planPath);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 WriteLog(Messages.Format(_msg.Profile.RestorePlanMoveError, ex.Message));
                 return;
@@ -359,27 +345,11 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// 取り消し用の計画を読み込む。読み込めなければログで知らせ、空の一覧を返す。
-        /// </summary>
-        private List<TransferTask> LoadRestorePlan(string path)
-        {
-            try
-            {
-                return TaskFile.Load(path);
-            }
-            catch (Exception ex)
-            {
-                WriteLog(Messages.Format(_msg.Profile.LoadFailed, ex.Message));
-                return new List<TransferTask>();
-            }
-        }
-
-        /// <summary>
         /// 「いちばん新しいリリースを取り消す」「すべて確定」は、まだ取り消していない計画があって、実行中でないときだけ押せる。
         /// </summary>
         private void UpdateRestoreButton()
         {
-            btnRestore.Enabled = !_runner.IsRunning && _newestTasks.Count > 0;
+            btnRestore.Enabled = !_runner.IsRunning && NewestTasks.Count > 0;
             btnFinalize.Enabled = !_runner.IsRunning && _pendingPlans.Count > 0;
         }
 
@@ -391,18 +361,18 @@ namespace FileTransfer2
         /// </summary>
         private async void btnRestore_Click(object sender, EventArgs e)
         {
-            if (_runner.IsRunning || _newestTasks.Count == 0) return;
+            if (_runner.IsRunning || NewestTasks.Count == 0) return;
 
             string profile;
             string time;
-            RestorePlan.SplitName(_newestPlan, out profile, out time);
+            RestorePlan.SplitName(NewestPlan, out profile, out time);
             // 自分で選ばずに押すボタンなので、何を取り消すか（いつの・どのプロファイルの・どこを戻すか）を確認に出す
-            string targets = string.Join("\n", _newestTasks.Select(task => "・" + task.Destination));
+            string targets = string.Join("\n", NewestTasks.Select(task => "・" + task.Destination));
             if (MessageBox.Show(Messages.Format(_msg.Ui.RestoreConfirm, time, profile, targets), _msg.Ui.RestoreConfirmTitle,
                                 MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
 
             // いちばん新しい計画の行は、履歴のいちばん上から並んでいる
-            RunResult result = await _runner.RunAsync(_newestTasks, PlanKind.Restore, 1,
+            RunResult result = await _runner.RunAsync(NewestTasks, PlanKind.Restore, 1,
                                    (index, status) => dgvRestore.Rows[index].Cells["StatusColumn"].Value = status, new List<RowOutcome>());
             if (result != RunResult.Succeeded) return;
             RefreshRestoreHistory();
@@ -411,33 +381,28 @@ namespace FileTransfer2
 
         /// <summary>
         /// 本番から外れたファイル（取り消しで、リリースの後に増えた・変わったもの）を、残すか消すかを聞いて、そのとおりにする。
-        ///   ・残す：決まった場所（LeftFilesDir\取り消した日時）へ、元のパスの形で移す。移したものは、アプリはもう管理しない
-        ///   ・消す：元に戻せないことを確認してから消す（「いいえ」なら、また聞く）
-        /// 「あとで決める」は置かない（迷ったら「残す」で、何もなくならない）。答える前にアプリが落ちたときは、次に起動したときに聞く。
-        /// 終わったら履歴を作り直す（何も残っていない計画は、完了として消える）。
-        /// 取り消しが終わった後に聞く（本番を戻している途中では止めない）。
         /// </summary>
+        /// <remarks>
+        /// <list type="bullet">
+        /// <item>残す：LeftFilesDir\取り消した日時 へ移す（LeftFiles.Keep）。移したものは、アプリはもう管理しない</item>
+        /// <item>消す：元に戻せないことを確認してから消す。「いいえ」なら、また聞く</item>
+        /// </list>
+        /// <para>取り消しが全部終わった後と、起動したとき（答える前にアプリが落ちていた）に呼ぶ。本番を戻している途中では止めない。</para>
+        /// <para>「あとで決める」は置かない。迷ったら「残す」で、何もなくならないため。</para>
+        /// <para>ファイルの読み書きで失敗したら、知らせて終わる（移していない・消していないものは置き場所に残り、次に起動したときにまた聞く）。</para>
+        /// </remarks>
         private void AskLeftFiles()
         {
             if (_runner.IsRunning || _leftTasks.Count == 0) return;
 
-            List<LeftFolder> folders;
-            var lines = new List<string>(); // 1件に1つ（画面では2行）
             try
             {
-                folders = RestorePlan.LeftFoldersOf(_leftTasks, _config);
-                foreach (LeftFolder left in folders) lines.AddRange(RestorePlan.LeftFileLinesOf(left.Folder, left.Task, _config, _msg));
-            }
-            catch (Exception ex)
-            {
-                WriteLog(Messages.Format(_msg.Profile.LeftFilesError, ex.Message));
-                return;
-            }
-            if (folders.Count == 0) return;
+                List<LeftFolder> folders = _leftFiles.Find(_leftTasks);
+                if (folders.Count == 0) return;
+                var lines = new List<string>(); // 1件に1つ（画面では2行）
+                foreach (LeftFolder left in folders) lines.AddRange(_leftFiles.Describe(left, _msg));
+                string destination = _leftFiles.NewDestination(DateTime.Now);
 
-            string destination = RestorePlan.NewLeftFilesDestination(_config, DateTime.Now);
-            try
-            {
                 while (true)
                 {
                     LeftFilesChoice choice;
@@ -449,23 +414,22 @@ namespace FileTransfer2
 
                     if (choice == LeftFilesChoice.Keep)
                     {
-                        int moved = RestorePlan.MoveLeftFiles(folders, destination, _msg);
+                        int moved = _leftFiles.Keep(folders, destination, _msg);
                         WriteLog(Messages.Format(_msg.Profile.LeftFilesKept, moved, destination));
                         break;
                     }
                     if (MessageBox.Show(Messages.Format(_msg.Ui.LeftFilesDeleteConfirm, lines.Count), _msg.Ui.LeftFilesTitle,
                                         MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes)
                     {
-                        int deleted = RestorePlan.DeleteLeftFiles(folders);
+                        int deleted = _leftFiles.Delete(folders);
                         WriteLog(Messages.Format(_msg.Profile.LeftFilesDeleted, deleted));
                         break;
                     }
-                    // 「いいえ」なら、残すか消すかを、もう一度聞く
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                // 途中まで移した・消したものはそのまま。残りは、次に起動したときに聞く（そのときに続きからできる）
+                // PathTooLongException も IOException の仲間
                 WriteLog(Messages.Format(_msg.Profile.LeftFilesError, ex.Message));
                 MessageBox.Show(Messages.Format(_msg.Profile.LeftFilesError, ex.Message), _msg.Ui.LeftFilesTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
@@ -473,18 +437,21 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// 「すべて確定（バックアップを消す）」：まだ取り消していない全部のリリースを「もう取り消さない」と決め、バックアップを消す（容量を空けるため）。
-        /// 確認に、件数・消す容量・元に戻せないことを出す（最初は「いいえ」が選ばれている）。
-        /// 一部だけ確定することはしない（新しいものだけ確定すると、古い方を取り消したときに、確定した版が戻ってくるため）。
-        /// 本番から外れたファイルには触らない（それは取り消しのときに、残すか消すかを聞いている）。
-        /// 終わったら、確定した計画を片付ける（失敗で止まっても、済んだ計画は片付ける）。
-        /// 全部終わったら履歴を作り直す。途中で止まったら作り直さず、行のステータスを残す（もう一度押せば、残りを確定する）。
+        /// 「すべて確定（バックアップを消す）」：まだ取り消していない全部のリリースを「もう取り消さない」と決め、バックアップを消す。
         /// </summary>
+        /// <remarks>
+        /// <list type="bullet">
+        /// <item>確認に、件数・消す容量・元に戻せないことを出す（最初は「いいえ」が選ばれている）</item>
+        /// <item>本番から外れたファイルには触らない（取り消しのときに、残すか消すかを聞いている）</item>
+        /// <item>全部終わったら履歴を作り直す（確定した計画は完了として消える）。途中で止まったら作り直さず、行のステータスを残す
+        /// （もう一度押せば、残りを確定する。確定できた計画は、次に履歴を作り直すときに消える）</item>
+        /// </list>
+        /// <para>【理由】一部だけ確定することはしない。新しいものだけ確定すると、古い方を取り消したときに、確定した版が戻ってくるため。</para>
+        /// </remarks>
         private async void btnFinalize_Click(object sender, EventArgs e)
         {
             if (_runner.IsRunning || _pendingPlans.Count == 0) return;
 
-            string dir = _config.GetFullPath(_config.RestorePlansDir);
             // 確定する行（履歴の上から順。同じバックアップは1回だけ）。rowsOf は、その行が履歴の何行目か（ステータスを出すため）
             var restoreTasks = new List<TransferTask>();
             var rowsOf = new List<List<int>>();
@@ -492,7 +459,7 @@ namespace FileTransfer2
             int historyRow = 0;
             foreach (string name in _pendingPlans)
             {
-                foreach (TransferTask task in LoadRestorePlan(Path.Combine(dir, name + ".tsv")))
+                foreach (TransferTask task in _planTasks[name])
                 {
                     string key = RestorePlan.BackupFolderOf(task, _config);
                     if (!keys.ContainsKey(key))
@@ -592,7 +559,7 @@ namespace FileTransfer2
                     }
                 }
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 WriteLog(Messages.Format(_msg.AutoRun.Error, ex.Message));
             }
@@ -612,7 +579,7 @@ namespace FileTransfer2
             {
                 tasks = TaskFile.Load(planPath);
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 WriteLog(Messages.Format(_msg.AutoRun.Error, ex.Message));
                 return RunResult.Failed;
@@ -665,7 +632,7 @@ namespace FileTransfer2
                 File.Move(filePath, destPath);
                 return true;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 WriteLog(Messages.Format(_msg.AutoRun.Error, ex.Message));
                 return false;

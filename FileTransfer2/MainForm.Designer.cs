@@ -1,6 +1,6 @@
 namespace FileTransfer2
 {
-    partial class Form1
+    partial class MainForm
     {
         /// <summary>
         /// 必要なデザイナー変数です。
@@ -190,7 +190,7 @@ namespace FileTransfer2
             this.txtLog.Size = new System.Drawing.Size(1258, 150);
             this.txtLog.TabIndex = 3;
             //
-            // Form1
+            // MainForm
             //
             this.AutoScaleDimensions = new System.Drawing.SizeF(6F, 12F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
@@ -199,8 +199,8 @@ namespace FileTransfer2
             this.Controls.Add(this.tabMain);
             this.Controls.Add(this.lblProgress);
             this.Controls.Add(this.btnStop);
-            this.Name = "Form1";
-            this.Text = "Form1";
+            this.Name = "MainForm";
+            this.Text = "MainForm";
             this.tabMain.ResumeLayout(false);
             this.tabFileOperation.ResumeLayout(false);
             this.tabFileOperation.PerformLayout();

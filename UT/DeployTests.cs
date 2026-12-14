@@ -311,7 +311,7 @@ namespace UT
             Assert.False(_fs.File.Exists(_backup + ".release"));
             // 外れたファイルは、取り消しのときに残すか消すかを聞くので、確定では消さない
             Assert.True(_fs.Directory.Exists(left));
-            Assert.True(_fs.File.Exists(left + FileTransferEngine.LeftFilesSuffix));
+            Assert.True(_fs.File.Exists(left + LeftFiles.ListSuffix));
 
             // 消すものがなければ、何もしない
             Assert.False(FinalizeRow());
@@ -345,7 +345,7 @@ namespace UT
 
             // 新しい版の App.exe は数えず、リリースの後に増えたログだけ
             string left = _fs.Directory.GetDirectories(Path.GetDirectoryName(_backup), Path.GetFileName(_backup) + ".left_*").Single();
-            string[] list = _fs.File.ReadAllLines(left + FileTransferEngine.LeftFilesSuffix);
+            string[] list = _fs.File.ReadAllLines(left + LeftFiles.ListSuffix);
             Assert.Equal(new[] { @"add	Logs\after.log" }, list.Skip(1).ToArray());
             Assert.False(_fs.File.Exists(_backup + ".release")); // 取り消したら、どこから置いたかの印も片付ける
         }
@@ -359,7 +359,7 @@ namespace UT
             Undo();
 
             string left = _fs.Directory.GetDirectories(Path.GetDirectoryName(_backup), Path.GetFileName(_backup) + ".left_*").Single();
-            Assert.Contains(@"modify	App.exe", _fs.File.ReadAllLines(left + FileTransferEngine.LeftFilesSuffix));
+            Assert.Contains(@"modify	App.exe", _fs.File.ReadAllLines(left + LeftFiles.ListSuffix));
         }
 
         [Fact]
@@ -426,11 +426,10 @@ namespace UT
             Assert.Equal("新版にはないファイル", Read($@"{Target}\old.dll"));
             Assert.False(_fs.File.Exists($@"{Target}\Logs\after.log"));                     // バックアップしたものは配置前の状態に戻る
             Assert.Equal("リリース後に更新したランタイム", Read($@"{Target}\Runtime\big.bin")); // 触らない場所はそのまま
-            // 本番から外れたファイルは、元のパスの形で残る（触らない場所は入らない）
+            // 本番から外れたファイルは、本番と同じ形で残る（触らない場所は入らない）
             string left = _fs.Directory.GetDirectories(Path.GetDirectoryName(_backup), Path.GetFileName(_backup) + ".left_*").Single();
-            string place = Path.Combine(left, FileTransferEngine.OriginalPathFolder(Target));
-            Assert.Equal("リリース後のログ", Read($@"{place}\Logs\after.log"));
-            Assert.False(_fs.Directory.Exists($@"{place}\Runtime"));
+            Assert.Equal("リリース後のログ", Read($@"{left}\Logs\after.log"));
+            Assert.False(_fs.Directory.Exists($@"{left}\Runtime"));
         }
 
         [Fact]

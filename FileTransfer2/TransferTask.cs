@@ -36,8 +36,9 @@ namespace FileTransfer2
             {
                 case PlanKind.FileOperation: return new[] { TransferAction.Copy, TransferAction.Move, TransferAction.Delete };
                 case PlanKind.Release: return new[] { TransferAction.Deploy, TransferAction.Backup };
+                case PlanKind.Restore: return new[] { TransferAction.Restore };
                 case PlanKind.Finalize: return new[] { TransferAction.Finalize };
-                default: return new[] { TransferAction.Restore };
+                default: throw new ArgumentOutOfRangeException(nameof(kind), kind, null); // 種類を足したら、ここにも足す
             }
         }
 
@@ -53,7 +54,11 @@ namespace FileTransfer2
                 case TransferAction.Backup: return new[] { TransferMode.BackupCopy };
                 case TransferAction.Restore: return new[] { TransferMode.RestoreReplace };
                 case TransferAction.Finalize: return new[] { TransferMode.FinalizeBackup };
-                default: return TransferModes;
+                case TransferAction.Copy:
+                case TransferAction.Move:
+                case TransferAction.Unknown: // 処理種別をまだ選んでいない行（画面）。実行するときは入力エラーになる
+                    return TransferModes;
+                default: throw new ArgumentOutOfRangeException(nameof(action), action, null); // 処理種別を足したら、ここにも足す
             }
         }
 

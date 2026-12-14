@@ -688,3 +688,18 @@
 - 日本語・Linux について調べたこと（直していないもの）
   - 手で作った TSV を Shift_JIS で保存すると、日本語のパスが化ける（見つからないのでエラーで止まり、静かには壊れない）
   - 本番が Linux の共有フォルダで、大文字・小文字だけ違うフォルダがあると、同じものとして扱う。Windows で使えない名前のファイルがあると、コピーで止まる（どちらも試していない）
+
+### 全体の見直し：置き方を1つに、クラスを分け、書き方をそろえる（2026-12-14）
+- きっかけ：利用者からの指示と問い（CreateDirectory のオプション、既定値の明示、ForceDeleteFile の権限、switch の default、MoveLeftFiles が長すぎる、catch (Exception)）と、「0ベースで見て適切な設計か」
+- 指示の判定（利用者と確認済み）
+  - CreateDirectory：.NET Framework には指定できるオプションがない（途中も作り、あってもエラーにしない）ので、何もしない
+  - 既定値：Directory.Delete は `recursive: false`、File.Copy は `overwrite: true` と名前付きで書く。呼び出し元7か所は、空にしてから Delete していることを確かめた。File.Move・Directory.Move には上書きの引数がない
+  - ForceDeleteFile：外すのは読み取り専用の印だけで、権限は越えられない。名前が誤解を招くので DeleteFileEvenIfReadOnly にした
+  - switch：選択肢を全部書き、default は例外だけにした（ActionsFor・ModesFor・エンジンの振り分け）
+  - catch (Exception)：ファイルの読み書きは IOException・UnauthorizedAccessException に絞った。広く捕まえるのは、1行の実行の境目（PlanRunner。ログファイルに詳細も残す）だけ
+- 設計の見直し
+  - 外れたファイルの置き方を1つにした：取り消しのときの置き場所も残す先も「英数字12桁の下は本番と同じ形」。元のパスの形（D\App\…）と、長さで置き方を変える3段階（#base を空に・〇〇\…・連番）をやめた。元の場所は一覧の `#target` と残す先の `〇〇.txt` で分かる
+  - 長すぎるときは、移す前に分かれば何も移さずに止める（なくならない。設定を直せば次に起動したときにまた聞く）。取り消しの事前チェックには入れない（取り消しは本番を急いで戻す操作で、残す先の設定のせいで止めないため）
+  - 外れたファイルの処理を LeftFiles クラスにまとめ、エンジンと同じ IFileSystem を使う形にした（以前は RestorePlan が File・Directory を直接使っていた）。RestorePlan は計画を作る・読む・並べる・分ける（Classify）だけ
+  - Form1 を MainForm に改名。取り消しの履歴の分け方を RestorePlan.Classify に移し、計画を2回読んでいた無駄をなくした
+  - コメント：summary は「何をするか」だけにし、手順・理由・例は remarks に見出しを付けて分けた。書き方のルールを開発者ガイド 5-1 に足した

@@ -97,7 +97,7 @@ namespace FileTransfer2
             if (action == TransferAction.Delete)
             {
                 if (isFolder) DeleteFolder(srcPath, mode);
-                else ForceDeleteFile(srcPath);
+                else DeleteFileEvenIfReadOnly(srcPath);
                 return true;
             }
 
@@ -116,10 +116,14 @@ namespace FileTransfer2
                     if (action == TransferAction.Backup) return Backup(srcPath, destPath);
                     if (action == TransferAction.Finalize) return Finalize(srcPath, destPath);
                     return Restore(srcPath, destPath);
-                default:
+                case TransferAction.Copy:
+                case TransferAction.Move:
                     if (isFolder) TransferFolder(action, srcPath, destPath, mode, addDate);
                     else TransferFile(action, srcPath, destPath, addDate);
                     return true;
+                default:
+                    // Unknown は実行する前の入力チェックで止まり、Delete は上で終わっている
+                    throw new TransferException(_msg.Input.ActionInvalid);
             }
         }
 
@@ -133,7 +137,9 @@ namespace FileTransfer2
         //   バックアップ先\3f9c2e1b7d04.path           … どのフォルダのバックアップか（元のパス。人が見るためと、名前がぶつかっていないかの確認用）
         //   バックアップ先\3f9c2e1b7d04.done           … 配置の適用済みの印
         //   バックアップ先\3f9c2e1b7d04.deleting\      … 取り消しで役目を終えたバックアップ（片付けの途中。次に触ったときに消す）
-        //   バックアップ先\3f9c2e1b7d04.rolledback_日時\ … 取り消す直前の状態（リリース後に増えたデータを取り出せるように）
+        //   バックアップ先\3f9c2e1b7d04.release        … 配置で置いた新しい版のフォルダ（取り消すときに、新しい版のファイルを見分けるため）
+        //   バックアップ先\3f9c2e1b7d04.rolledback_日時\ … 取り消す直前の本番のコピー（取り消しの間だけ。終わると片付ける）
+        //   バックアップ先\3f9c2e1b7d04.left_日時\     … 取り消しで本番から外れたファイルと一覧 .txt（残すか消すかを決めるまで。LeftFiles）
         //   バックアップ先\3f9c2e1b7d04.lock           … 実行中だけある「使用中」の印（同じバックアップを同時に触らないため。閉じると消える）
         //
         // 本番に手を付けるのは、必ずバックアップ（取り消しなら .rolledback）を作り終えてから。
@@ -145,17 +151,20 @@ namespace FileTransfer2
         // 状態と操作の関係は docs\design.md の「状態機械」を参照。
 
         /// <summary>
-        /// 配置：本番フォルダをバックアップしてから、新版で入れ替える。deploy_keep.txt に書いたものは入れ替えず、その場に残す。
-        /// 何度実行しても結果が同じになる（冪等）ように、次の順で行う。
-        ///   1. 適用済みの印があれば何もしない
-        ///   2. 本番フォルダをバックアップへコピーする（触らない場所は除く。すでにバックアップがあれば、旧版を守るためバックアップし直さない）
-        ///   3. 消す予定のファイルを開いてみて、使用中や権限がないものがないかを確かめる
-        ///   4. 残すもの以外を消して、新版を置く（残すものの場所には置かない）
-        ///   5. 印と履歴を書く（最後に適用済みの印）
-        /// 転送元は「…\リリース番号\配置するフォルダ」の形にする（例：Release\v1.2.0\App）。親フォルダ名がリリース番号になる。
-        /// バックアップは BackupDir\リリース番号 に置く。
-        /// 適用済みで何もしなかったら false。
+        /// 配置：本番フォルダをバックアップしてから、新しい版で入れ替える。適用済みで何もしなかったら false。
         /// </summary>
+        /// <remarks>
+        /// <para>【入力】転送元は「…\リリース番号\配置するフォルダ」（例：Release\v1.2.0\App。親フォルダ名がリリース番号）。
+        /// バックアップは BackupDir\リリース番号 に置く。deploy_keep.txt に書いたものは入れ替えず、その場に残す。</para>
+        /// <para>【手順】何度実行しても結果が同じになる（冪等）ように、次の順で行う。</para>
+        /// <list type="number">
+        /// <item>適用済みの印があれば何もしない</item>
+        /// <item>本番フォルダをバックアップへコピーする（触らない場所は除く。すでにバックアップがあれば、旧版を守るため取り直さない）</item>
+        /// <item>消す予定のファイルを開いてみて、使用中や権限がないものがないかを確かめる</item>
+        /// <item>残すもの以外を消して、新しい版を置く（残すものの場所には置かない）</item>
+        /// <item>印と履歴を書く（最後に適用済みの印）</item>
+        /// </list>
+        /// </remarks>
         private bool Deploy(string srcPath, string destPath)
         {
             string releaseId = ReleaseIdOf(srcPath);
@@ -275,19 +284,22 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// 取り消し（取り消し）：バックアップ（バックアップや配置で作ったもの）を元の場所へ戻し、バックアップを片付ける。
-        /// リリースの Ctrl+Z。取り消すと、バックアップを取る前の状態（状態 A）に戻るので、もう一度リリースすると、バックアップを取り直す。
-        ///   1. バックアップがなければ何もしない（取り消し済み）
-        ///   2. 今の状態を「〇〇.rolledback_日時」にコピーする（取り消す直前の状態。リリース後に増えたデータを取り出せるように。本番はまだ変えない）
-        ///   3. 消す予定のファイルを開いてみて、使用中や権限がないものがないかを確かめる
-        ///   4. 今の中身を消して、バックアップの中身をコピーして戻す
-        ///   5. 適用済みの印を消す
-        ///   6. バックアップの名前を「〇〇.deleting」に変える（一瞬で終わる操作。これが取り消しの確定点）
-        ///   7. 「〇〇.deleting」を消す（途中で落ちても、残るのは片付けの途中のものだけ。次に触ったときに片付ける）
-        ///   8. 取り消しで本番から外れたファイル（リリースの後に増えた・変わったもの）を調べる（LeaveOrTidyRolledBack）。
-        ///      なければ、取り消す直前の状態は要らないので片付ける。あれば一覧を残し、ログで知らせる（利用者が .rolledback を知らなくても判断できるように）
-        /// 取り消し済みで何もしなかったら false。
+        /// 取り消し：バックアップ（配置・バックアップで作ったもの）を元の場所へ戻し、バックアップを片付ける。取り消し済みで何もしなかったら false。
         /// </summary>
+        /// <remarks>
+        /// <para>リリースの Ctrl+Z。バックアップを取る前の状態（状態 A）に戻るので、もう一度リリースすると、バックアップを取り直す。</para>
+        /// <para>【手順】</para>
+        /// <list type="number">
+        /// <item>バックアップがなければ何もしない（取り消し済み）</item>
+        /// <item>今の本番を「〇〇.rolledback_日時」にコピーする（本番はまだ変えない）</item>
+        /// <item>消す予定のファイルを開いてみて、使用中や権限がないものがないかを確かめる</item>
+        /// <item>今の中身を消して、バックアップの中身をコピーして戻す</item>
+        /// <item>適用済みの印を消す</item>
+        /// <item>バックアップの名前を「〇〇.deleting」に変える（一瞬で終わる。ここが取り消しの確定点）</item>
+        /// <item>「〇〇.deleting」を消す（途中で落ちても、残るのは片付けの途中のものだけ。次に触ったときに片付ける）</item>
+        /// <item>本番から外れたファイルだけを残し、2 のコピーを片付ける（LeaveOrTidyRolledBack）</item>
+        /// </list>
+        /// </remarks>
         /// <param name="backupRoot">バックアップ先のフォルダ（バックアップの転送先、または配置なら BackupDir\リリース番号）</param>
         private bool Restore(string backupRoot, string targetPath)
         {
@@ -323,8 +335,8 @@ namespace FileTransfer2
                 if (_fs.Directory.Exists(targetPath))
                 {
                     // 2. 〇〇.rolledback_日時（同じ秒に2回取り消しても名前がぶつからないよう、必要なら連番を付ける）
-                    rolledBack = AppendDateToFolderName(snapshot + ".rolledback");
-                    CopyFolderSafely(targetPath, snapshot + ".rolledback.tmp", rolledBack, isHandled);
+                    rolledBack = AppendDateToFolderName(snapshot + LeftFiles.RolledBackMark);
+                    CopyFolderSafely(targetPath, snapshot + LeftFiles.RolledBackMark + TmpSuffix, rolledBack, isHandled);
                     _logger(Messages.Format(_msg.Transfer.RestoreRolledBack, _lineNo, rolledBack));
 
                     // 3. 消せないファイルがないか（.rolledback はできているので、止まっても本番は無事）
@@ -349,26 +361,35 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// 取り消した後、取り消す直前の状態（rolledBack）と、戻した後の本番（targetPath）を比べ、本番から外れたファイルを調べる。
-        ///   ・add：取り消す直前にはあったが、戻した後の本番にはない（リリースの後に増えたログや業務データなど）
-        ///   ・modify：どちらにもあるが、中身が違う（リリースの後に書き換わったもの。戻した後の本番は、リリース前の中身）
-        /// ただし、配置で置いた新しい版のファイル（releasePath の同じ場所に、同じ中身のものがある）は数えない。
-        /// リリースそのもので、取り消せば要らなくなるものだから（数えると、取り消すたびに新しい版のファイルが全部並ぶ）。
-        /// 新しい版のフォルダが消えた・中身が変わったときは見分けられないので、数える（なくすより、聞く方を選ぶ）。
-        /// なければ、取り消す直前の状態は本番と同じなので、要らない。「〇〇.deleting」に名前を変えてから片付ける。
-        /// あれば、外れたファイルだけを「〇〇.left_日時\元のパス\…」（例：〇〇.left_日時\D\App\Logs\a.log）に置き直す。
-        /// 置き場所を見ただけで、どの本番のどのファイルか分かるようにするため（本番を丸ごとコピーしたものは要らないので片付ける）。
-        ///   1. 外れたファイルを「〇〇.left_日時.tmp」にコピーする（途中で落ちても、取り消す直前の状態は丸ごと残っている）
-        ///   2. 名前を「〇〇.left_日時」に変える（ここで確定）
-        ///   3. 一覧「〇〇.left_日時.txt」を書く（すべて確定の確認の画面で見せる）
-        ///   4. 取り消す直前の状態を「〇〇.deleting」に名前を変えてから片付ける
-        /// 2 と 3 の間で落ちると、一覧のない置き場所が残る。中身は全部「unknown」として確認の画面に出るので、なくなりはしない。
-        /// 元のパスを付けるとパスが長すぎて置けないときは、元のパスを付けずに置く（一覧の「#base」が空になる）。
-        /// 空のフォルダは数えない（取り出すものがないため）。
+        /// 取り消した後、取り消す直前の本番のコピー（rolledBack）と戻した後の本番を比べ、本番から外れたファイルだけを置き場所に残す。
         /// </summary>
+        /// <remarks>
+        /// <para>【外れたファイル】</para>
+        /// <list type="bullet">
+        /// <item>add：取り消す直前にはあったが、戻した後の本番にはない（リリースの後に増えたログや業務データなど）</item>
+        /// <item>modify：どちらにもあるが、中身が違う（戻した後の本番は、リリース前の中身）</item>
+        /// <item>数えないもの：触らない場所、空のフォルダ、配置で置いた新しい版のファイル（releasePath の同じ場所に同じ中身があるもの）</item>
+        /// </list>
+        /// <para>【手順】</para>
+        /// <list type="number">
+        /// <item>外れたファイルがなければ、rolledBack を片付けて終わり</item>
+        /// <item>外れたファイルだけを「〇〇.left_日時.tmp」に、本番と同じ形でコピーする</item>
+        /// <item>名前を「〇〇.left_日時」に変える（ここで確定）</item>
+        /// <item>一覧「〇〇.left_日時.txt」を書く（LeftFiles の形式）</item>
+        /// <item>rolledBack を片付ける</item>
+        /// </list>
+        /// <para>【理由】</para>
+        /// <list type="bullet">
+        /// <item>新しい版のファイルを数えないのは、リリースそのもので、取り消せば要らなくなるから（数えると、取り消すたびに新しい版のファイルが全部並ぶ）。
+        /// 新しい版のフォルダが消えた・中身が変わったときは見分けられないので、数える（なくすより、聞く方を選ぶ）</item>
+        /// <item>コピーしてから名前を変えるので、どこで落ちても、外れたファイルは rolledBack か置き場所のどちらかに丸ごと残る</item>
+        /// <item>3 と 4 の間で落ちると、一覧のない置き場所が残る。中身は全部 unknown として聞くので、なくならない</item>
+        /// <item>置き場所のパスは rolledBack より短い（名前の印が短い）ので、取り消しの事前チェックを通っていれば、長さで止まらない</item>
+        /// </list>
+        /// </remarks>
         private void LeaveOrTidyRolledBack(string snapshot, string rolledBack, string targetPath, string releasePath, Func<string, bool> isHandled)
         {
-            var lines = new List<string>();
+            var lines = new List<string>(); // 種類 \t 相対パス
             foreach (string file in _fs.Directory.GetFiles(rolledBack, "*", SearchOption.AllDirectories))
             {
                 string relative = file.Substring(rolledBack.Length).TrimStart('\\');
@@ -380,11 +401,12 @@ namespace FileTransfer2
                 }
                 string current = _fs.Path.Combine(targetPath, relative);
                 if (!_fs.File.Exists(current))
-                    lines.Add(LeftFileAdded + "\t" + relative);
+                    lines.Add(LeftFiles.Added + "\t" + relative);
                 else if (!HasSameContent(file, current))
-                    lines.Add(LeftFileChanged + "\t" + relative);
+                    lines.Add(LeftFiles.Changed + "\t" + relative);
             }
 
+            // 1. 外れたファイルがない
             if (lines.Count == 0)
             {
                 _fs.Directory.Move(rolledBack, rolledBack + DeletingSuffix);
@@ -393,59 +415,42 @@ namespace FileTransfer2
                 return;
             }
 
-            // 置き場所：〇〇.left_日時\元のパス（同じ秒に2回取り消しても名前がぶつからないよう、必要なら連番を付ける）
-            string left = AppendDateToFolderName(snapshot + LeftFolderMark);
-            string baseFolder = OriginalPathFolder(targetPath);
-            foreach (string line in lines)
-            {
-                string longest = _fs.Path.Combine(left + TmpSuffix, baseFolder, line.Split('\t')[1]);
-                if (longest.Length > MaxFilePathLength) baseFolder = ""; // 長すぎるものがあれば、元のパスを付けない
-            }
-
-            // 1. 外れたファイルだけを .tmp にコピーする（前回の作りかけがあれば、消してから）
+            // 2. .tmp にコピーする（前回の作りかけがあれば、消してから。同じ秒に2回取り消しても名前がぶつからないよう、必要なら連番を付ける）
+            string left = AppendDateToFolderName(snapshot + LeftFiles.FolderMark);
             string tmp = left + TmpSuffix;
             if (_fs.Directory.Exists(tmp))
             {
                 DeleteContents(tmp, relative => true);
-                _fs.Directory.Delete(tmp);
+                _fs.Directory.Delete(tmp, recursive: false);
             }
             foreach (string line in lines)
             {
                 string relative = line.Split('\t')[1];
-                string to = _fs.Path.Combine(tmp, baseFolder, relative);
+                string to = _fs.Path.Combine(tmp, relative);
                 _fs.Directory.CreateDirectory(_fs.Path.GetDirectoryName(to));
-                _fs.File.Copy(_fs.Path.Combine(rolledBack, relative), to, true);
+                _fs.File.Copy(_fs.Path.Combine(rolledBack, relative), to, overwrite: true);
             }
-            // 2. 名前を変えて確定する
+            // 3. 名前を変えて確定する
             _fs.Directory.Move(tmp, left);
-            // 3. 一覧（1行目は、元のパスを付けた部分。置き場所 = 〇〇.left_日時\#base\相対パス）
-            var listLines = new List<string> { LeftFilesBaseMark + "\t" + baseFolder };
+            // 4. 一覧
+            var listLines = new List<string> { LeftFiles.TargetMark + "\t" + targetPath };
             listLines.AddRange(lines);
-            _fs.File.WriteAllLines(left + LeftFilesSuffix, listLines, new UTF8Encoding(false));
-            // 4. 本番を丸ごとコピーしたものは、もう要らない
+            _fs.File.WriteAllLines(left + LeftFiles.ListSuffix, listLines, new UTF8Encoding(false));
+            // 5. 本番を丸ごとコピーしたものは、もう要らない
             _fs.Directory.Move(rolledBack, rolledBack + DeletingSuffix);
             FinishDeleting(snapshot);
 
-            string place = _fs.Path.Combine(left, baseFolder);
-            _logger(Messages.Format(_msg.Transfer.RestoreLeftFiles, _lineNo, lines.Count, place));
+            _logger(Messages.Format(_msg.Transfer.RestoreLeftFiles, _lineNo, lines.Count, left));
             foreach (string line in lines.Take(LeftFilesLogLimit))
             {
                 string[] parts = line.Split('\t');
                 string kind;
-                if (parts[0] == LeftFileAdded) kind = _msg.Transfer.LeftFileAdded;
+                if (parts[0] == LeftFiles.Added) kind = _msg.Transfer.LeftFileAdded;
                 else kind = _msg.Transfer.LeftFileChanged;
                 _logger(Messages.Format(_msg.Transfer.RestoreLeftFile, kind, _fs.Path.Combine(targetPath, parts[1])));
             }
             if (lines.Count > LeftFilesLogLimit)
-                _logger(Messages.Format(_msg.Transfer.RestoreLeftMore, lines.Count - LeftFilesLogLimit, left + LeftFilesSuffix));
-        }
-
-        /// <summary>
-        /// 元のパスを、フォルダの名前に使える形にする（D:\App → D\App、\\server\share\App → server\share\App）。
-        /// </summary>
-        public static string OriginalPathFolder(string targetPath)
-        {
-            return targetPath.Replace(":", "").Trim('\\');
+                _logger(Messages.Format(_msg.Transfer.RestoreLeftMore, lines.Count - LeftFilesLogLimit, left + LeftFiles.ListSuffix));
         }
 
         /// <summary>
@@ -478,28 +483,21 @@ namespace FileTransfer2
             }
         }
 
-        /// <summary>取り消しで本番から外れたファイルの一覧（置き場所「〇〇.left_日時」の隣に置く）</summary>
-        public const string LeftFilesSuffix = ".txt";
-        /// <summary>取り消しで本番から外れたファイルの置き場所の名前（〇〇.left_日時）</summary>
-        public const string LeftFolderMark = ".left";
-        /// <summary>一覧の1行目：置き場所の中で、元のパスを付けた部分（例：D\App。長すぎて付けなかったときは空）</summary>
-        public const string LeftFilesBaseMark = "#base";
         private const string TmpSuffix = ".tmp";
-        /// <summary>一覧の種類：増えた</summary>
-        public const string LeftFileAdded = "add";
-        /// <summary>一覧の種類：変わった</summary>
-        public const string LeftFileChanged = "modify";
         /// <summary>ログに1つずつ出すのは、ここまで（残りは件数と一覧のファイルを出す）</summary>
         private const int LeftFilesLogLimit = 20;
 
         /// <summary>
-        /// 確定：リリースを「もう取り消さない」と決め、バックアップを消す（容量を空けるため）。本番には触らない。
-        /// バックアップを「〇〇.deleting」に名前を変えてから消す（名前の変更が確定点。消す途中で落ちても、中身の欠けたバックアップは残らない）。
-        /// 取り消しで本番から外れたファイル（〇〇.left_日時）には触らない（取り消しのときに、残すか消すかを聞いている）。
-        /// 配置の適用済みの印（.done）は残す（状態 D：確定済み）。印まで消すと、同じリリースをもう一度実行したときに、本番がもう一度入れ替わるため。
-        /// 確定した後の取り消しは、バックアップがないので何もしない。
-        /// 消すものがなくて何もしなかったら false。
+        /// 確定：リリースを「もう取り消さない」と決め、バックアップを消す（容量を空けるため）。消すものがなくて何もしなかったら false。
         /// </summary>
+        /// <remarks>
+        /// <list type="bullet">
+        /// <item>バックアップは「〇〇.deleting」に名前を変えてから消す（名前の変更が確定点。消す途中で落ちても、中身の欠けたバックアップは残らない）</item>
+        /// <item>本番と、本番から外れたファイル（〇〇.left_日時）には触らない（外れたファイルは、取り消しのときに残すか消すかを聞いている）</item>
+        /// <item>配置の適用済みの印（.done）は残す（状態 D：確定済み）。印まで消すと、同じリリースをもう一度実行したときに、本番がもう一度入れ替わるため</item>
+        /// <item>確定した後の取り消しは、バックアップがないので何もしない</item>
+        /// </list>
+        /// </remarks>
         /// <param name="backupRoot">バックアップ先のフォルダ（取り消し用の計画の転送元と同じ）</param>
         /// <param name="targetPath">バックアップした本番のフォルダ（取り消し用の計画の転送先と同じ）</param>
         private bool Finalize(string backupRoot, string targetPath)
@@ -535,7 +533,7 @@ namespace FileTransfer2
             foreach (string deleting in _fs.Directory.GetDirectories(parent, _fs.Path.GetFileName(snapshot) + "*" + DeletingSuffix))
             {
                 DeleteContents(deleting, relative => true);
-                _fs.Directory.Delete(deleting);
+                _fs.Directory.Delete(deleting, recursive: false);
             }
         }
 
@@ -686,7 +684,7 @@ namespace FileTransfer2
             {
                 // 前回のコピーが途中で止まっていた（中身はこのアプリが作ったものなので、全部消してよい）
                 DeleteContents(tempDir, relative => true);
-                _fs.Directory.Delete(tempDir);
+                _fs.Directory.Delete(tempDir, recursive: false);
             }
             CopyFolder(from, tempDir, include);
             _fs.Directory.Move(tempDir, to); // 同じフォルダの中なので名前の変更だけで済む（一瞬で終わり、途中の状態がない）
@@ -796,7 +794,7 @@ namespace FileTransfer2
                 string destFile = _fs.Path.Combine(to, relative);
                 // 含めないフォルダの中に、含めるものがある場合に備えて、親フォルダを作っておく
                 _fs.Directory.CreateDirectory(_fs.Path.GetDirectoryName(destFile));
-                _fs.File.Copy(file, destFile, true);
+                _fs.File.Copy(file, destFile, overwrite: true);
             }
         }
 
@@ -809,13 +807,13 @@ namespace FileTransfer2
             FolderTree tree = Walk(folder);
             foreach (string file in tree.Files)
             {
-                if (remove(GetRelativePath(folder, file))) ForceDeleteFile(file);
+                if (remove(GetRelativePath(folder, file))) DeleteFileEvenIfReadOnly(file);
             }
             // 深いフォルダから順に消す（親より先に子を空にするため）
             foreach (string dir in tree.Dirs.OrderByDescending(dir => dir.Length))
             {
                 bool isEmpty = !_fs.Directory.EnumerateFileSystemEntries(dir).Any();
-                if (isEmpty && remove(GetRelativePath(folder, dir))) _fs.Directory.Delete(dir);
+                if (isEmpty && remove(GetRelativePath(folder, dir))) _fs.Directory.Delete(dir, recursive: false);
             }
         }
 
@@ -826,15 +824,19 @@ namespace FileTransfer2
         {
             foreach (string dir in Walk(folder).Dirs.OrderByDescending(dir => dir.Length))
             {
-                if (!IsAvoided(dir) && !_fs.Directory.EnumerateFileSystemEntries(dir).Any()) _fs.Directory.Delete(dir);
+                if (!IsAvoided(dir) && !_fs.Directory.EnumerateFileSystemEntries(dir).Any()) _fs.Directory.Delete(dir, recursive: false);
             }
-            if (!_fs.Directory.EnumerateFileSystemEntries(folder).Any()) _fs.Directory.Delete(folder);
+            if (!_fs.Directory.EnumerateFileSystemEntries(folder).Any()) _fs.Directory.Delete(folder, recursive: false);
         }
 
         /// <summary>
-        /// ファイルを消す。読み取り専用なら、その属性を外してから消す。
+        /// ファイルを消す。読み取り専用の印が付いていれば、外してから消す。
         /// </summary>
-        private void ForceDeleteFile(string filePath)
+        /// <remarks>
+        /// 外すのは「読み取り専用」の印だけ。消す権限（アクセス権）がなければ消せず、UnauthorizedAccessException になる
+        /// （配置と取り消しでは、本番を変える前に CheckCanModify で確かめているので、本番の途中では止まらない）。
+        /// </remarks>
+        private void DeleteFileEvenIfReadOnly(string filePath)
         {
             var attrs = _fs.File.GetAttributes(filePath);
             if ((attrs & FileAttributes.ReadOnly) == FileAttributes.ReadOnly)
@@ -931,7 +933,7 @@ namespace FileTransfer2
         {
             if (action == TransferAction.Copy)
             {
-                _fs.File.Copy(from, to, true);
+                _fs.File.Copy(from, to, overwrite: true);
             }
             else
             {
@@ -980,7 +982,7 @@ namespace FileTransfer2
             {
                 case TransferMode.DeleteAll:
                     DeleteContents(folderPath, isDeleted);
-                    if (!_fs.Directory.EnumerateFileSystemEntries(folderPath).Any()) _fs.Directory.Delete(folderPath);
+                    if (!_fs.Directory.EnumerateFileSystemEntries(folderPath).Any()) _fs.Directory.Delete(folderPath, recursive: false);
                     break;
                 case TransferMode.DeleteKeepParent:
                     DeleteContents(folderPath, isDeleted);
@@ -988,7 +990,7 @@ namespace FileTransfer2
                 case TransferMode.DeleteFilesOnly:
                     foreach (string file in Walk(folderPath).Files)
                     {
-                        if (isDeleted(GetRelativePath(folderPath, file))) ForceDeleteFile(file);
+                        if (isDeleted(GetRelativePath(folderPath, file))) DeleteFileEvenIfReadOnly(file);
                     }
                     break;
                 default:
