@@ -185,6 +185,8 @@ namespace FileTransfer2
             string backupDir = SnapshotPath(DeployBackupRoot(_config, releaseId), destPath);
             string doneMark = backupDir + DoneMarkSuffix;
 
+            // バックアップ先（設定の BackupDir）も、リンクを通っていたら、下の重なりの確認ができないので止める
+            RejectLinkedPath(backupDir);
             // 配置先をバックアップすると、その中にある転送元やバックアップ先まで一緒にバックアップされたり消えたりしてしまうため止める
             if (IsSamePath(srcPath, destPath) || IsInside(srcPath, destPath) || IsInside(destPath, srcPath) || IsInside(backupDir, destPath))
                 throw new TransferException(_msg.Transfer.Conflict);
@@ -765,7 +767,7 @@ namespace FileTransfer2
                 string current = pending.Pop();
                 foreach (string dir in _fs.Directory.GetDirectories(current))
                 {
-                    if (IsLink(dir))
+                    if (IsLink(_fs, dir))
                     {
                         if (_avoided.Add(dir)) _logger(Messages.Format(_msg.Transfer.LinkAvoided, _lineNo, dir));
                         continue;
@@ -781,9 +783,9 @@ namespace FileTransfer2
         /// <summary>
         /// フォルダが、リンク（ジャンクション・シンボリックリンクなど、別の場所を指すもの）か。
         /// </summary>
-        private bool IsLink(string dir)
+        private static bool IsLink(IFileSystem fileSystem, string dir)
         {
-            return (_fs.File.GetAttributes(dir) & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint;
+            return (fileSystem.File.GetAttributes(dir) & FileAttributes.ReparsePoint) == FileAttributes.ReparsePoint;
         }
 
         /// <summary>
@@ -1035,20 +1037,33 @@ namespace FileTransfer2
         /// <summary>
         /// path か、その途中のフォルダがリンク（ジャンクション・シンボリックリンク）なら、TransferException で止める。
         /// </summary>
-        /// <remarks>
-        /// <para>【理由】触らない場所の判定は、パスの文字で比べる。リンクを通したパス（例：C:\link が C:\Windows を指す）は、
-        /// 文字では別の場所に見えるので、判定をすり抜けてしまう。リンク先を調べて実際のパスに直すことは、.NET Framework では
-        /// Windows の API を直接呼ぶ必要があり、偽物のファイルシステムで確かめられないので、リンクを通したパスは受け付けない。</para>
-        /// <para>まだないフォルダは調べない（リンクではありえないため）。中にあるリンクは止めずに避ける（Walk）。</para>
-        /// <para>【調べないもの】UNC パス（\\server\share）と、それを割り当てたドライブ文字は、同じ場所でも別のパスとして扱う。</para>
-        /// </remarks>
         private void RejectLinkedPath(string path)
         {
-            for (string current = path; current != null; current = _fs.Path.GetDirectoryName(current))
+            string link = FindLinkedFolder(_fs, path);
+            if (link != null) throw new TransferException(Messages.Format(_msg.Transfer.PathThroughLink, link));
+        }
+
+        /// <summary>
+        /// path か、その途中のフォルダのうち、最初に見つかったリンク（ジャンクション・シンボリックリンク）のフォルダを返す。なければ null。
+        /// リンクかどうかの判定はここ1か所で決める（行の転送元・転送先と、起動時の設定のパスで同じ判定にするため）。
+        /// </summary>
+        /// <remarks>
+        /// <para>【理由】触らない場所や重なりの判定は、パスの文字で比べる。リンクを通したパス（例：C:\link が C:\Windows を指す）は、
+        /// 文字では別の場所に見えるので、判定をすり抜けてしまう。リンク先を調べて実際のパスに直すことは、.NET Framework では
+        /// Windows の API を直接呼ぶ必要があり、偽物のファイルシステムで確かめられないので、リンクを通したパスは受け付けない。</para>
+        /// <para>【調べるもの】フォルダだけ。まだないフォルダは調べない（リンクではありえないため）。
+        /// 同じ印（ReparsePoint）の付くマウントポイントとクラウド同期のフォルダも、リンクとして扱う。</para>
+        /// <para>【調べないもの】ファイルのリンク（同じ印が、ファイルサーバーの重複除去や階層化のファイルにも付くため）。
+        /// UNC パスと割り当てたドライブ文字・subst のドライブは、同じ場所でも別のパスとして扱う。</para>
+        /// </remarks>
+        public static string FindLinkedFolder(IFileSystem fileSystem, string path)
+        {
+            for (string current = path; current != null; current = fileSystem.Path.GetDirectoryName(current))
             {
-                if (_fs.Directory.Exists(current) && IsLink(current))
-                    throw new TransferException(Messages.Format(_msg.Transfer.PathThroughLink, current.TrimEnd('\\')));
+                if (fileSystem.Directory.Exists(current) && IsLink(fileSystem, current))
+                    return current.TrimEnd('\\');
             }
+            return null;
         }
 
         /// <summary>

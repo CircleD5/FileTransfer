@@ -249,5 +249,7 @@ namespace FileTransfer2
         public string PathListInvalid { get; set; }
         public string MessagesMissingKeys { get; set; }
         public string FolderCreateFailed { get; set; }
+        /// <summary>設定のパスがリンクを通っている（{0}=設定のパス、{1}=リンクのフォルダ）</summary>
+        public string PathThroughLink { get; set; }
     }
 }

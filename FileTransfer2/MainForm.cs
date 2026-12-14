@@ -527,12 +527,23 @@ namespace FileTransfer2
         /// <summary>
         /// タイマーが来たら、Plan フォルダの計画ファイルを実行する（AutoRunner）。止めるべきなら、チェックを外す。
         /// </summary>
+        /// <remarks>
+        /// 想定外の例外（プログラムの誤り）でも、チェックを外して止まったことを画面に出す（finally）。
+        /// 例外そのものは、Program.cs の全体の受け皿がログに残す。
+        /// </remarks>
         private async void AutoRunTimer_Tick(object sender, EventArgs e)
         {
             _autoRunTimer.Stop();
-            bool keepOn = await _autoRunner.RunPendingAsync(() => chkAutoRun.Checked);
-            if (!keepOn) chkAutoRun.Checked = false;
-            if (chkAutoRun.Checked) _autoRunTimer.Start();
+            bool keepOn = false;
+            try
+            {
+                keepOn = await _autoRunner.RunPendingAsync(() => chkAutoRun.Checked);
+            }
+            finally
+            {
+                if (!keepOn) chkAutoRun.Checked = false;
+                if (chkAutoRun.Checked) _autoRunTimer.Start();
+            }
         }
 
         #endregion

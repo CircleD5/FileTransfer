@@ -30,6 +30,33 @@ namespace UT
         // ここでは、SettingsSection の宣言が効いているかを、代表的な項目で確かめる。
 
         [Fact]
+        public void 触らない場所がリンクを通っていたら_起動時にエラーになる()
+        {
+            using (var temp = new TempConfigFiles())
+            {
+                // 本物のジャンクション（リンク先もテスト用の一時フォルダの中）
+                string real = Path.Combine(temp.Dir, "Real");
+                string link = Path.Combine(temp.Dir, "Link");
+                Directory.CreateDirectory(Path.Combine(real, "Keep"));
+                var info = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{real}\"") { CreateNoWindow = true, UseShellExecute = false };
+                using (var process = System.Diagnostics.Process.Start(info)) process.WaitForExit();
+                try
+                {
+                    string forbidden = Path.Combine(link, "Keep");
+                    temp.WriteForbiddenPaths(forbidden);
+
+                    var ex = Assert.Throws<ConfigException>(() => temp.LoadConfig());
+
+                    Assert.Equal(Messages.Format(temp.Msg.Config.PathThroughLink, forbidden, link), ex.Message);
+                }
+                finally
+                {
+                    Directory.Delete(link, recursive: false); // ジャンクションだけを消す（リンク先には触らない）
+                }
+            }
+        }
+
+        [Fact]
         public void 設定ファイルがない場合_エラーになる()
         {
             using (var temp = new TempConfigFiles())

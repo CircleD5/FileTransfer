@@ -184,6 +184,20 @@ namespace UT
         }
 
         [Fact]
+        public void 配置のバックアップ先がリンクを通っていたら_本番を変える前に止める()
+        {
+            _fs.AddFile(@"C:\Release\v1.0.0\App\App.exe", new MockFileData("new"));
+            _fs.AddFile(@"D:\App\App.exe", new MockFileData("old"));
+            string backupDir = _config.GetFullPath(_config.BackupDir);
+            AddLink(backupDir, "outside.txt");
+
+            var ex = Assert.Throws<TransferException>(() => Run(TransferAction.Deploy, @"C:\Release\v1.0.0\App", @"D:\App", TransferMode.DeployReplace));
+
+            Assert.Equal(Messages.Format(_config.Msg.Transfer.PathThroughLink, backupDir.TrimEnd('\\')), ex.Message);
+            Assert.Equal("old", _fs.File.ReadAllText(@"D:\App\App.exe"));
+        }
+
+        [Fact]
         public void 転送元の途中のフォルダがリンクなら_止める()
         {
             AddLink(@"C:\link", @"Data\outside.txt");

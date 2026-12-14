@@ -222,6 +222,7 @@
     "SectionMissing": "設定ファイルに <{1}> の設定がありません。\n{0}",
     "PathListInvalid": "パスの一覧ファイルに誤りがあります。\n{0}\n\n{1}行目：{2}\n\n1行に1つ、絶対パス（例：D:\\App\\Data）で書いてください。",
     "MessagesMissingKeys": "文言ファイルに足りない項目があります。\n{0}\n\n{1}",
-    "FolderCreateFailed": "フォルダを作成できません。\n{0}\n\n{1}\n\nsettings.config のフォルダの設定と、書き込み権限を確認してください。"
+    "FolderCreateFailed": "フォルダを作成できません。\n{0}\n\n{1}\n\nsettings.config のフォルダの設定と、書き込み権限を確認してください。",
+    "PathThroughLink": "設定のパスが、リンク（ジャンクションなど）を通っています。\n{0}\n\nリンクのフォルダ：{1}\n\nリンクを通ったパスでは、触らない場所や重なりを見分けられません。forbidden_paths.txt・deploy_keep.txt・settings.config の BackupDir に、リンク先の実際のパスを書いてください。"
   }
 }

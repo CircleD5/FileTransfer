@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Configuration;
 using System.IO;
+using System.IO.Abstractions;
 using System.Linq;
 using System.Text;
 using Newtonsoft.Json;
@@ -91,6 +92,28 @@ namespace FileTransfer2
             LoadSettings(SettingsFullPath);
             _forbiddenPaths.AddRange(ReadPathList(GetFullPath(ForbiddenPathsFile)));
             _deployKeepPaths.AddRange(ReadPathList(GetFullPath(DeployKeepFile)));
+            RejectLinkedPaths();
+        }
+
+        /// <summary>
+        /// 触らない場所・配置で残すもの・BackupDir が、リンク（ジャンクションなど）を通っていたら ConfigException。
+        /// </summary>
+        /// <remarks>
+        /// <para>【理由】触らない場所や重なりの確認は、パスの文字で比べる。リンクを通ったパスで書くと、実際のパスで操作されたときに見抜けない。
+        /// 行の転送元・転送先は、実行するときにエンジンが同じように確かめる（FileTransferEngine.RejectLinkedPath）。</para>
+        /// <para>まだないフォルダは調べない（リンクではありえないため）。</para>
+        /// </remarks>
+        private void RejectLinkedPaths()
+        {
+            var paths = new List<string>(_forbiddenPaths);
+            paths.AddRange(_deployKeepPaths);
+            paths.Add(GetFullPath(BackupDir));
+            var fileSystem = new FileSystem();
+            foreach (string path in paths)
+            {
+                string link = FileTransferEngine.FindLinkedFolder(fileSystem, path);
+                if (link != null) throw new ConfigException(Messages.Format(Msg.Config.PathThroughLink, path, link));
+            }
         }
 
         /// <summary>
