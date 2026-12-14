@@ -219,14 +219,21 @@ namespace FileTransfer2
             return total;
         }
 
+        /// <summary>1 KB のバイト数</summary>
+        private const long KB = 1024;
+        /// <summary>1 MB のバイト数</summary>
+        private const long MB = KB * 1024;
+        /// <summary>1 GB のバイト数</summary>
+        private const long GB = MB * 1024;
+
         /// <summary>
         /// 大きさを、人が読みやすい形（KB・MB・GB）にする。
         /// </summary>
         public static string FormatSize(long bytes)
         {
-            if (bytes >= 1024L * 1024 * 1024) return $"{bytes / 1024.0 / 1024 / 1024:0.0} GB";
-            if (bytes >= 1024L * 1024) return $"{bytes / 1024.0 / 1024:0.0} MB";
-            return $"{bytes / 1024.0:0.0} KB";
+            if (bytes >= GB) return $"{(double)bytes / GB:0.0} GB";
+            if (bytes >= MB) return $"{(double)bytes / MB:0.0} MB";
+            return $"{(double)bytes / KB:0.0} KB";
         }
 
         /// <summary>

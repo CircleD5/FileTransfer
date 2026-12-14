@@ -143,6 +143,18 @@ namespace UT
             Assert.Equal(new[] { "A_20261210090000", "C_20261205090000", "B_20261201090000", "手で置いた" }, RestorePlan.NewestFirst(names));
         }
 
+        [Theory]
+        [InlineData(0L, "0.0 KB")]
+        [InlineData(1536L, "1.5 KB")]
+        [InlineData(1024L * 1024 - 1, "1024.0 KB")]          // MB の手前は KB のまま
+        [InlineData(1024L * 1024, "1.0 MB")]
+        [InlineData(1024L * 1024 * 1024, "1.0 GB")]
+        [InlineData(5L * 1024 * 1024 * 1024 * 1024, "5120.0 GB")] // GB より大きい単位は使わない
+        public void 大きさは_KB_MB_GBのいちばん大きい単位で_小数1桁で表す(long bytes, string expected)
+        {
+            Assert.Equal(expected, RestorePlan.FormatSize(bytes));
+        }
+
         [Fact]
         public void 実行した内容から作る取り消し用の保存先_プロファイル名と日時が付く()
         {
