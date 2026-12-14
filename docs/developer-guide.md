@@ -44,6 +44,7 @@ combo.DisplayStyle = enabled
 ```
 FileTransfer2\                 アプリ本体（.NET Framework 4.8 / WinForms）
   Program.cs                   起動。設定の読み込みと、作業フォルダの作成
+  SingleInstance.cs            同じ設定ファイルで、アプリを2つ起動させない（Mutex）
   AppConfig.cs                 設定ファイルの読み込み（ConfigException）
   AutoRunner.cs                自動処理（Plan フォルダの計画ファイルを実行し、Done・Error へ移す）
   SettingsSection.cs           settings.config の項目の宣言（.NET 標準の設定セクション）
@@ -72,17 +73,26 @@ REVIEW.md                      レビューの指摘と判断、変更の記録
 
 ```
 Program ──読み込む──▶ AppConfig ──持つ──▶ Messages（文言）
+   ├─確かめる─▶ SingleInstance（同じ設定ファイルで2つ目なら、ここで終わる）
    │
-   └─作る─▶ MainForm（画面：タブ・中止・ログ・自動処理・取り消す）
+   └─作る─▶ MainForm（画面：タブ・中止・ログ・自動処理・取り消す・すべて確定）
               ├─ PlanRunner（実行役。1つだけ）─▶ FileTransferEngine.ProcessRow（1行ずつ）
               ├─ PlanEditor「ファイル操作」（PlanKind.FileOperation：コピー・移動・削除）
               ├─ PlanEditor「リリース」  （PlanKind.Release：配置・バックアップ）
               │     ├─ 一覧の行 ⇄ TransferTask（ReadTask / LoadRows）
               │     ├─ プロファイル ⇄ TaskFile（TSV。種類ごとに別のフォルダ）
               │     └─ 実行 ─▶ PlanRunner.RunAsync
-              ├─ リリースの実行の後 ─▶ RestorePlan（実行した行から、取り消し用の計画を作る）
-              └─ 取り消す ─▶ PlanRunner.RunAsync（PlanKind.Restore）
+              ├─ 自動処理（タイマー）─▶ AutoRunner ─▶ TaskFile.Load ─▶ PlanRunner.RunAsync
+              ├─ リリースの実行の後 ─▶ RestorePlan（実行した行から、取り消し用の計画を作る ─▶ TaskFile.Save）
+              ├─ 取り消しの履歴 ◀─ RestorePlan.Classify（取り消し待ち・外れたファイルの扱い待ち・完了に分ける）
+              ├─ 取り消す ─▶ PlanRunner.RunAsync（PlanKind.Restore）
+              │     └─ 終わったら ─▶ LeftFiles.Find（本番から外れたファイルの置き場所を集める）
+              │                        ─▶ LeftFilesDialog（残すか消すかを聞く）
+              │                        ─▶ LeftFiles.Keep / Delete
+              └─ すべて確定 ─▶ PlanRunner.RunAsync（PlanKind.Finalize）
 ```
+
+- **外れたファイルは、作る側と扱う側が分かれている。** 取り消しの中で、本番から外れたファイル（リリースの後に増えた・変わったもの）を置き場所（`〇〇.left_日時`）へ写すのは `FileTransferEngine`。それを見つけて、利用者に聞いて、残す（`LeftFilesDir` へ移す）か消すのが `LeftFiles` と `LeftFilesDialog`。間は置き場所の名前（`LeftFiles.FolderMark`・`ListSuffix`）だけでつながっているので、アプリが落ちても、次に起動したときにまた聞ける。
 
 - **計画の種類（`PlanKind`）**ごとに、使える処理種別（`TransferTask.ActionsFor`）とプロファイルの置き場所が決まる。種類が違う処理種別の行は、`Validate` で入力エラーになる（画面のプルダウンでも選べない）。混ぜると戻せない計画ができるため（[設計ガイド 3-11](design.md#3-11-混ぜられない作りにする種類でタブを分ける)）。
 - **実行役（`PlanRunner`）はアプリに1つ**。どのタブ・自動処理からの実行も、ここを通る。実行中に頼まれた実行は始めない（`RunResult.NotStarted`）。画面の部品は持たず、`RunningChanged`・`ProgressChanged` のイベントで知らせ、各部品はそれを見て操作できなくなる。
@@ -94,6 +104,8 @@ Program ──読み込む──▶ AppConfig ──持つ──▶ Messages（�
 | `PlanRunner` | 実行の流れ（上から順に、失敗・中止で止める、1度に1つ） | しない（画面にはイベントで知らせる） |
 | `TaskFile` / `RestorePlan` / `LogFiles` | ファイルの読み書き、計画の生成と分け方、ログの整理 | しない |
 | `LeftFiles` | 取り消しで本番から外れたファイルを見つけ、残す・消す | しない（`IFileSystem` を受け取る） |
+| `LeftFilesDialog` | 外れたファイルを一覧で見せ、残すか消すかを聞く | する |
+| `SingleInstance` | 同じ設定ファイルで2つ起動させない（記録の書き手を1人にする。[設計ガイド 1-1](design.md#1-1-守る性質記録リリースファイル操作) の K1） | しない |
 | `AutoRunner` | 自動処理（計画ファイルの実行と、Done・Error への移動） | しない（`IFileSystem` を受け取る。タイマーとチェックは `MainForm`） |
 | `AppConfig` / `Messages` | 設定と文言 | しない |
 | `PlanEditor` | 一覧の編集、プロファイル、実行ボタン | する |
@@ -111,12 +123,14 @@ Program.Main
   │   （文言を先に読むのは、設定ファイルの誤りを知らせる文言も messages.json にあるため）
   ├ AppConfig.CreateFolders
   │   （どこかで失敗したら ConfigException →「設定エラー」を表示して終了）
+  ├ SingleInstance.TryAcquire  同じ設定ファイルでほかに起動していたら「すでに起動しています」を表示して終了
   ├ log4net の設定      settings.config の <log4net> を読む。出力先は LogDir
   └ MainForm
       ├ PlanRunner を作る
       ├ PlanEditor.Setup（ファイル操作・リリース）  列・文言・プロファイルの一覧
       ├ 自動処理の準備、古いログの削除、取り消し用の計画の一覧
-      └ DefaultProfile を「ファイル操作」タブに読み込む
+      ├ DefaultProfile を「ファイル操作」タブに読み込む
+      └ 画面が出たら、外れたファイルの扱いが決まっていない計画があれば聞く（前回、答える前に落ちていた場合）
 ```
 
 ### 実行（一括・個別・自動処理・取り消すで共通）
@@ -131,8 +145,13 @@ PlanEditor.btnExecuteAll_Click / ExecuteRowAsync、AutoRunner.RunPendingAsync（
   │           ├ TransferTask.Validate        入力エラー（計画の種類に合わない処理種別を含む）なら InputError
   │           └ Task.Run(engine.ProcessRow(行, 行番号))  何か変えたら Changed（完了）、何もしなかったら Unchanged（変更なし）、例外なら Failed
   │       → InputError / Failed なら、残りを「未実行」にして止める
-  └ PlanEditor.Executed イベント → MainForm.SaveExecutedRestorePlan（リリースのタブだけ）
-        実行した行から RestorePlansDir\プロファイル名_日時.tsv を作り、「取り消す」の一覧を作り直す
+  ├ PlanEditor.Executed イベント → MainForm.SaveExecutedRestorePlan（リリースのタブだけ）
+  │     実行した行から RestorePlansDir\プロファイル名_日時.tsv を作り、「取り消す」の一覧を作り直す
+  ├ AutoRunner（自動処理だけ）
+  │     計画ファイルを名前順に、〇〇.tsv.running に名前を変えてから実行し、終わったら Done・Error へ移す
+  └ 取り消す（btnRestore_Click）が成功したら
+        RefreshRestoreHistory（履歴を作り直す）→ AskLeftFiles
+          LeftFiles.Find → LeftFilesDialog（残す・消す）→ LeftFiles.Keep / Delete
 ```
 
 - 違いは「計画の種類」と「行の状態をどこに出すか（出さないか）」だけで、`RunAsync` に渡す値（`kind`・`setStatus`）で切り替えている。
