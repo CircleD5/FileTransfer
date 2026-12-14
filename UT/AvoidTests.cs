@@ -37,7 +37,7 @@ namespace UT
         public void Dispose() => _configFiles.Dispose();
 
         private void Run(TransferAction action, string src, string dest, TransferMode mode)
-            => _engine.ProcessRow(action, src, dest, mode, false, 1);
+            => _engine.ProcessRow(new TransferTask { Action = action, Source = src, Destination = dest, Mode = mode }, 1);
 
         /// <summary>「触らない場所のため避けました」のログが、place について何回出たか</summary>
         private int AvoidedLogCount(string place) => _logs.Count(log => log == Messages.Format(_config.Msg.Transfer.Avoided, 1, place));
@@ -169,6 +169,29 @@ namespace UT
 
             Assert.True(_fs.File.Exists(@"D:\Copy\a.txt"));
             Assert.False(_fs.Directory.Exists(@"D:\Copy\link"));
+        }
+
+        [Fact]
+        public void 転送先そのものがリンクなら_触らない場所の判定をすり抜けないように止める()
+        {
+            // C:\link が触らない場所を指していても、文字では別の場所に見える
+            AddLink(@"C:\link", "outside.txt");
+
+            var ex = Assert.Throws<TransferException>(() => Run(TransferAction.Copy, @"C:\Src\a.txt", @"C:\link\", TransferMode.FolderAsIs));
+
+            Assert.Equal(Messages.Format(_config.Msg.Transfer.PathThroughLink, @"C:\link"), ex.Message);
+            Assert.False(_fs.File.Exists(@"C:\link\a.txt"));
+        }
+
+        [Fact]
+        public void 転送元の途中のフォルダがリンクなら_止める()
+        {
+            AddLink(@"C:\link", @"Data\outside.txt");
+
+            var ex = Assert.Throws<TransferException>(() => Run(TransferAction.Delete, @"C:\link\Data", "", TransferMode.DeleteAll));
+
+            Assert.Equal(Messages.Format(_config.Msg.Transfer.PathThroughLink, @"C:\link"), ex.Message);
+            Assert.True(_fs.File.Exists(@"C:\link\Data\outside.txt"));
         }
 
         #endregion

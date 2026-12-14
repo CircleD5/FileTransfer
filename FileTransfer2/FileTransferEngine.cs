@@ -60,23 +60,33 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// 1行分の処理を実行する。転送元・転送先を絶対パスにし、転送元があるかを確かめてから、
-        /// 処理種別ごとの処理に振り分ける。失敗したら例外を投げる（TransferException の文言は、そのまま画面に出せる）。
-        /// 触らない場所（forbidden_paths.txt）とリンクのフォルダは、どの処理でもエラーにせず避ける。
-        /// 転送元・転送先そのものが触らない場所なら、何もせずに終わる（ログには出る）。
+        /// 1行分の処理を実行する。失敗したら例外を投げる（TransferException の文言は、そのまま画面に出せる）。
         /// </summary>
+        /// <remarks>
+        /// <list type="number">
+        /// <item>転送元・転送先を絶対パスにする</item>
+        /// <item>転送元・転送先そのものが触らない場所（forbidden_paths.txt）なら、何もせずに終わる（ログには出る）</item>
+        /// <item>転送元・転送先、またはその途中のフォルダがリンクなら止める（RejectLinkedPath）</item>
+        /// <item>転送元があるかを確かめて、処理種別ごとの処理に振り分ける</item>
+        /// </list>
+        /// <para>中にある触らない場所とリンクのフォルダは、どの処理でもエラーにせず避ける。</para>
+        /// </remarks>
         /// <returns>
         /// 何か変えたら true。何もしなかったら false（バックアップ済み・適用済み・取り消し済みのとき、
         /// 転送元・転送先そのものが触らない場所のとき）。画面では「変更なし」と表示する。
         /// </returns>
-        public bool ProcessRow(TransferAction action, string src, string dest, TransferMode mode, bool addDate, int lineNo)
+        public bool ProcessRow(TransferTask task, int lineNo)
         {
             _lineNo = lineNo;
             _rowTime = DateTime.Now;
             _avoided.Clear();
+            TransferAction action = task.Action;
+            TransferMode mode = task.Mode;
+            string dest = task.Destination;
 
-            string srcPath = ResolvePath(src);
+            string srcPath = ResolvePath(task.Source);
             if (IsAvoided(srcPath)) return false;
+            RejectLinkedPath(srcPath);
 
             bool isFolder = _fs.Directory.Exists(srcPath);
             if (action == TransferAction.Restore && !isFolder && !_fs.File.Exists(srcPath))
@@ -103,6 +113,7 @@ namespace FileTransfer2
 
             string destPath = ResolvePath(dest);
             if (IsAvoided(destPath)) return false;
+            RejectLinkedPath(destPath);
 
             switch (action)
             {
@@ -118,8 +129,8 @@ namespace FileTransfer2
                     return Restore(srcPath, destPath);
                 case TransferAction.Copy:
                 case TransferAction.Move:
-                    if (isFolder) TransferFolder(action, srcPath, destPath, mode, addDate);
-                    else TransferFile(action, srcPath, destPath, addDate);
+                    if (isFolder) TransferFolder(action, srcPath, destPath, mode, task.AddDate);
+                    else TransferFile(action, srcPath, destPath, task.AddDate);
                     return true;
                 default:
                     // Unknown は実行する前の入力チェックで止まり、Delete は上で終わっている
@@ -1019,6 +1030,25 @@ namespace FileTransfer2
             if (path == null || path.Trim().Trim('"').Length == 0)
                 throw new TransferException(_msg.Transfer.PathEmpty);
             return ToFullPath(path, _config);
+        }
+
+        /// <summary>
+        /// path か、その途中のフォルダがリンク（ジャンクション・シンボリックリンク）なら、TransferException で止める。
+        /// </summary>
+        /// <remarks>
+        /// <para>【理由】触らない場所の判定は、パスの文字で比べる。リンクを通したパス（例：C:\link が C:\Windows を指す）は、
+        /// 文字では別の場所に見えるので、判定をすり抜けてしまう。リンク先を調べて実際のパスに直すことは、.NET Framework では
+        /// Windows の API を直接呼ぶ必要があり、偽物のファイルシステムで確かめられないので、リンクを通したパスは受け付けない。</para>
+        /// <para>まだないフォルダは調べない（リンクではありえないため）。中にあるリンクは止めずに避ける（Walk）。</para>
+        /// <para>【調べないもの】UNC パス（\\server\share）と、それを割り当てたドライブ文字は、同じ場所でも別のパスとして扱う。</para>
+        /// </remarks>
+        private void RejectLinkedPath(string path)
+        {
+            for (string current = path; current != null; current = _fs.Path.GetDirectoryName(current))
+            {
+                if (_fs.Directory.Exists(current) && IsLink(current))
+                    throw new TransferException(Messages.Format(_msg.Transfer.PathThroughLink, current.TrimEnd('\\')));
+            }
         }
 
         /// <summary>

@@ -45,6 +45,7 @@ combo.DisplayStyle = enabled
 FileTransfer2\                 アプリ本体（.NET Framework 4.8 / WinForms）
   Program.cs                   起動。設定の読み込みと、作業フォルダの作成
   AppConfig.cs                 設定ファイルの読み込み（ConfigException）
+  AutoRunner.cs                自動処理（Plan フォルダの計画ファイルを実行し、Done・Error へ移す）
   SettingsSection.cs           settings.config の項目の宣言（.NET 標準の設定セクション）
   Messages.cs                  文言（messages.json）の型
   MainForm.cs / MainForm.Designer.cs 画面（タブ・中止・ログ・自動処理・取り消しの履歴・すべて確定）
@@ -93,6 +94,7 @@ Program ──読み込む──▶ AppConfig ──持つ──▶ Messages（�
 | `PlanRunner` | 実行の流れ（上から順に、失敗・中止で止める、1度に1つ） | しない（画面にはイベントで知らせる） |
 | `TaskFile` / `RestorePlan` / `LogFiles` | ファイルの読み書き、計画の生成と分け方、ログの整理 | しない |
 | `LeftFiles` | 取り消しで本番から外れたファイルを見つけ、残す・消す | しない（`IFileSystem` を受け取る） |
+| `AutoRunner` | 自動処理（計画ファイルの実行と、Done・Error への移動） | しない（`IFileSystem` を受け取る。タイマーとチェックは `MainForm`） |
 | `AppConfig` / `Messages` | 設定と文言 | しない |
 | `PlanEditor` | 一覧の編集、プロファイル、実行ボタン | する |
 | `MainForm` | タブ・中止・ログ・自動処理・取り消す | する |
@@ -120,14 +122,14 @@ Program.Main
 ### 実行（一括・個別・自動処理・取り消すで共通）
 
 ```
-PlanEditor.btnExecuteAll_Click / ExecuteRowAsync、MainForm.RunPlanFileAsync（自動処理）/ btnRestore_Click（取り消す）/ btnFinalize_Click（すべて確定）
+PlanEditor.btnExecuteAll_Click / ExecuteRowAsync、AutoRunner.RunPendingAsync（自動処理）/ btnRestore_Click（取り消す）/ btnFinalize_Click（すべて確定）
   ├ PlanRunner.RunAsync(計画, 計画の種類, 1件目の行番号, 状態を受け取る処理, 行の結果を入れる一覧)
   │   ├ 実行中なら何もしない（NotStarted）。始めたら RunningChanged で知らせる
   │   ├ 開始ログ・実行者
   │   └ 1件ずつ（「中止」が押されていたら、残りを「未実行」にして止める）
   │       └ RunTaskAsync → RowOutcome
   │           ├ TransferTask.Validate        入力エラー（計画の種類に合わない処理種別を含む）なら InputError
-  │           └ Task.Run(engine.ProcessRow)  何か変えたら Changed（完了）、何もしなかったら Unchanged（変更なし）、例外なら Failed
+  │           └ Task.Run(engine.ProcessRow(行, 行番号))  何か変えたら Changed（完了）、何もしなかったら Unchanged（変更なし）、例外なら Failed
   │       → InputError / Failed なら、残りを「未実行」にして止める
   └ PlanEditor.Executed イベント → MainForm.SaveExecutedRestorePlan（リリースのタブだけ）
         実行した行から RestorePlansDir\プロファイル名_日時.tsv を作り、「取り消す」の一覧を作り直す

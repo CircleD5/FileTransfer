@@ -210,7 +210,7 @@ namespace FileTransfer2
             try
             {
                 // ファイル操作は時間がかかることがあるので、画面が固まらないよう別スレッドで行う
-                bool changed = await Task.Run(() => _engine.ProcessRow(task.Action, task.Source, task.Destination, task.Mode, task.AddDate, lineNo));
+                bool changed = await Task.Run(() => _engine.ProcessRow(task, lineNo));
                 _log(Messages.Format(_msg.Run.RowSuccess, lineNo));
                 if (changed) return RowOutcome.Changed;
                 return RowOutcome.Unchanged;

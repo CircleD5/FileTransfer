@@ -74,7 +74,7 @@ namespace UT
             CreateFile(@"Target\a.txt", "a");
             CreateJunction(WorkPath(@"Target\link"), Path.GetDirectoryName(outside));
 
-            _engine.ProcessRow(TransferAction.Delete, WorkPath("Target"), "", TransferMode.DeleteAll, false, 1);
+            _engine.ProcessRow(new TransferTask { Action = TransferAction.Delete, Source = WorkPath("Target"), Destination = "", Mode = TransferMode.DeleteAll }, 1);
 
             Assert.True(File.Exists(outside));                     // リンク先は消えていない
             Assert.False(File.Exists(WorkPath(@"Target\a.txt")));  // ほかは消えている
@@ -89,12 +89,25 @@ namespace UT
             string outside = CreateFile(@"Shared\data.txt", "共有のデータ");
             CreateJunction(Path.Combine(target, "Shared"), Path.GetDirectoryName(outside));
 
-            _engine.ProcessRow(TransferAction.Deploy, release, target, TransferMode.DeployReplace, false, 1);
+            _engine.ProcessRow(new TransferTask { Action = TransferAction.Deploy, Source = release, Destination = target, Mode = TransferMode.DeployReplace }, 1);
 
             Assert.Equal("new", File.ReadAllText(Path.Combine(target, "App.exe")));
             Assert.Equal("共有のデータ", File.ReadAllText(outside));
             string backup = Path.Combine(FileTransferEngine.DeployBackupRoot(_config, "v1.0.0"), FileTransferEngine.SnapshotName(target));
             Assert.False(Directory.Exists(Path.Combine(backup, "Shared"))); // バックアップにも入らない
+        }
+
+        [Fact]
+        public void 本物のジャンクション_それを通ったパスを書くと_何も消さずに止まる()
+        {
+            string outside = CreateFile(@"Outside\outside.txt", "リンク先のファイル");
+            string link = WorkPath("link");
+            CreateJunction(link, Path.GetDirectoryName(outside));
+
+            Assert.Throws<TransferException>(() =>
+                _engine.ProcessRow(new TransferTask { Action = TransferAction.Delete, Source = Path.Combine(link, "outside.txt"), Destination = "", Mode = TransferMode.DeleteAll }, 1));
+
+            Assert.True(File.Exists(outside));
         }
 
         [Fact]
@@ -109,12 +122,12 @@ namespace UT
             using (new FileStream(snapshot + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
             {
                 var ex = Assert.Throws<TransferException>(() =>
-                    _engine.ProcessRow(TransferAction.Backup, data, root, TransferMode.BackupCopy, false, 1));
+                    _engine.ProcessRow(new TransferTask { Action = TransferAction.Backup, Source = data, Destination = root, Mode = TransferMode.BackupCopy }, 1));
                 Assert.Equal(Messages.Format(_config.Msg.Transfer.SnapshotInUse, snapshot), ex.Message);
             }
             File.Delete(snapshot + ".lock"); // テストで作った印を片付ける（アプリが作った印は、閉じると自動で消える）
 
-            _engine.ProcessRow(TransferAction.Backup, data, root, TransferMode.BackupCopy, false, 1);
+            _engine.ProcessRow(new TransferTask { Action = TransferAction.Backup, Source = data, Destination = root, Mode = TransferMode.BackupCopy }, 1);
 
             Assert.Equal("データ", File.ReadAllText(Path.Combine(snapshot, "data.txt")));
             Assert.False(File.Exists(snapshot + ".lock")); // 使い終わった印は残らない

@@ -62,8 +62,8 @@ namespace UT
             _engine = new FileTransferEngine(new Mock<Action<string>>().Object, _config, _fs);
         }
 
-        private void Deploy() => _engine.ProcessRow(TransferAction.Deploy, Release, Target, TransferMode.DeployReplace, false, 1);
-        private void Undo() => _engine.ProcessRow(TransferAction.Restore, FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Target, TransferMode.RestoreReplace, false, 1);
+        private void Deploy() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Deploy, Source = Release, Destination = Target, Mode = TransferMode.DeployReplace }, 1);
+        private void Undo() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Restore, Source = FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Destination = Target, Mode = TransferMode.RestoreReplace }, 1);
         private string Read(string path) => _fs.File.ReadAllText(path);
 
         #region 入れ替えと残すもの
@@ -261,8 +261,7 @@ namespace UT
 
         #region 確定（バックアップを消す）
 
-        private bool FinalizeRow() => _engine.ProcessRow(TransferAction.Finalize, FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Target,
-            TransferMode.FinalizeBackup, false, 1);
+        private bool FinalizeRow() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Finalize, Source = FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Destination = Target, Mode = TransferMode.FinalizeBackup }, 1);
 
         [Fact]
         public void 確定_バックアップは消え_適用済みの印と本番はそのまま()
@@ -286,9 +285,9 @@ namespace UT
             _fs.AddFile($@"{Target}\Logs\after.log", new MockFileData("確定した後のログ"));
 
             // 配置：適用済みの印が残っているので、本番をもう一度入れ替えない
-            Assert.False(_engine.ProcessRow(TransferAction.Deploy, Release, Target, TransferMode.DeployReplace, false, 1));
+            Assert.False(_engine.ProcessRow(new TransferTask { Action = TransferAction.Deploy, Source = Release, Destination = Target, Mode = TransferMode.DeployReplace }, 1));
             // 取り消し：バックアップがないので、何もしない
-            Assert.False(_engine.ProcessRow(TransferAction.Restore, FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Target, TransferMode.RestoreReplace, false, 1));
+            Assert.False(_engine.ProcessRow(new TransferTask { Action = TransferAction.Restore, Source = FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Destination = Target, Mode = TransferMode.RestoreReplace }, 1));
 
             Assert.Equal("new exe", Read($@"{Target}\App.exe"));
             Assert.Equal("確定した後のログ", Read($@"{Target}\Logs\after.log"));
@@ -367,8 +366,8 @@ namespace UT
         {
             const string release13 = @"C:\Release\v1.3.0\App";
             _fs.AddFile($@"{release13}\App.exe", new MockFileData("v1.3.0 exe"));
-            void Deploy13() => _engine.ProcessRow(TransferAction.Deploy, release13, Target, TransferMode.DeployReplace, false, 1);
-            void Undo13() => _engine.ProcessRow(TransferAction.Restore, FileTransferEngine.DeployBackupRoot(_config, "v1.3.0"), Target, TransferMode.RestoreReplace, false, 1);
+            void Deploy13() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Deploy, Source = release13, Destination = Target, Mode = TransferMode.DeployReplace }, 1);
+            void Undo13() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Restore, Source = FileTransferEngine.DeployBackupRoot(_config, "v1.3.0"), Destination = Target, Mode = TransferMode.RestoreReplace }, 1);
 
             Deploy();
             Deploy13();
@@ -477,7 +476,7 @@ namespace UT
             _fs.AddFile(@"D:\App\Release\v1\App\x.txt", new MockFileData("x"));
 
             Assert.Throws<TransferException>(() =>
-                _engine.ProcessRow(TransferAction.Deploy, source, target, TransferMode.DeployReplace, false, 1));
+                _engine.ProcessRow(new TransferTask { Action = TransferAction.Deploy, Source = source, Destination = target, Mode = TransferMode.DeployReplace }, 1));
 
             Assert.Equal("old exe", Read($@"{Target}\App.exe"));
         }

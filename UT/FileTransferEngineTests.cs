@@ -46,7 +46,7 @@ namespace UT
             var engine = CreateEngine(new MockFileSystem());
 
             Assert.Throws<TransferException>(() =>
-                engine.ProcessRow(TransferAction.Copy, @"C:\not_exist.txt", @"D:\dest", TransferMode.FolderAsIs, false, 1));
+                engine.ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\not_exist.txt", Destination = @"D:\dest", Mode = TransferMode.FolderAsIs }, 1));
         }
 
         [Fact]
@@ -56,7 +56,7 @@ namespace UT
             var engine = CreateEngine(mockFs);
 
             Assert.Throws<TransferException>(() =>
-                engine.ProcessRow(TransferAction.Copy, @"C:\src.txt", "", TransferMode.FolderAsIs, false, 1));
+                engine.ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\src.txt", Destination = "", Mode = TransferMode.FolderAsIs }, 1));
         }
 
         [Fact]
@@ -65,7 +65,7 @@ namespace UT
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\src.txt", new MockFileData("data") } });
             var engine = CreateEngine(mockFs);
 
-            engine.ProcessRow(TransferAction.Copy, "\"C:\\src.txt\"", "\"D:\\DestDir\\\"", TransferMode.FolderAsIs, false, 1);
+            engine.ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = "\"C:\\src.txt\"", Destination = "\"D:\\DestDir\\\"", Mode = TransferMode.FolderAsIs }, 1);
 
             Assert.True(mockFs.File.Exists(@"D:\DestDir\src.txt"));
         }
@@ -83,7 +83,7 @@ namespace UT
                 { @"D:\DestDir\", new MockDirectoryData() }
             });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Copy, @"C:\src.txt", @"D:\DestDir", TransferMode.FolderAsIs, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\src.txt", Destination = @"D:\DestDir", Mode = TransferMode.FolderAsIs }, 1);
 
             Assert.True(mockFs.File.Exists(@"D:\DestDir\src.txt"));
             Assert.True(mockFs.File.Exists(@"C:\src.txt"));
@@ -94,7 +94,7 @@ namespace UT
         {
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\src.txt", new MockFileData("data") } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Move, @"C:\src.txt", @"D:\DestDir\", TransferMode.FolderAsIs, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Move, Source = @"C:\src.txt", Destination = @"D:\DestDir\", Mode = TransferMode.FolderAsIs }, 1);
 
             Assert.True(mockFs.File.Exists(@"D:\DestDir\src.txt"));
             Assert.False(mockFs.File.Exists(@"C:\src.txt"));
@@ -109,7 +109,7 @@ namespace UT
                 { @"D:\dest.txt", new MockFileData("old") }
             });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Move, @"C:\src.txt", @"D:\dest.txt", TransferMode.FolderAsIs, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Move, Source = @"C:\src.txt", Destination = @"D:\dest.txt", Mode = TransferMode.FolderAsIs }, 1);
 
             Assert.Equal("new", mockFs.File.ReadAllText(@"D:\dest.txt"));
             Assert.False(mockFs.File.Exists(@"C:\src.txt"));
@@ -122,7 +122,7 @@ namespace UT
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\Dir\src.txt", new MockFileData("data") } });
 
             Assert.Throws<TransferException>(() =>
-                CreateEngine(mockFs).ProcessRow(TransferAction.Move, @"C:\Dir\src.txt", @"C:\DIR", TransferMode.FolderAsIs, false, 1));
+                CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Move, Source = @"C:\Dir\src.txt", Destination = @"C:\DIR", Mode = TransferMode.FolderAsIs }, 1));
 
             Assert.True(mockFs.File.Exists(@"C:\Dir\src.txt"));
         }
@@ -132,7 +132,7 @@ namespace UT
         {
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\src.txt", new MockFileData("data") } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Copy, @"C:\src.txt", @"D:\DestDir\", TransferMode.FolderAsIs, true, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\src.txt", Destination = @"D:\DestDir\", Mode = TransferMode.FolderAsIs, AddDate = true }, 1);
 
             Assert.False(mockFs.File.Exists(@"D:\DestDir\src.txt"));
             Assert.Matches(@"src_\d{14}\.txt$", Assert.Single(mockFs.Directory.GetFiles(@"D:\DestDir\")));
@@ -143,7 +143,7 @@ namespace UT
         {
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\src.txt", new MockFileData("data") } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Copy, @"C:\src.txt", @"D:\NewDir\dest.txt", TransferMode.FolderAsIs, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\src.txt", Destination = @"D:\NewDir\dest.txt", Mode = TransferMode.FolderAsIs }, 1);
 
             Assert.True(mockFs.File.Exists(@"D:\NewDir\dest.txt"));
         }
@@ -157,7 +157,7 @@ namespace UT
                 { @"D:\dest.txt", new MockFileData("old") }
             });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Copy, @"C:\src.txt", @"D:\dest.txt", TransferMode.FolderAsIs, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\src.txt", Destination = @"D:\dest.txt", Mode = TransferMode.FolderAsIs }, 1);
 
             Assert.Equal("new", mockFs.File.ReadAllText(@"D:\dest.txt"));
             _mockLogger.Verify(l => l(It.Is<string>(s => s.Contains("dest.txt"))), Times.Once);
@@ -172,7 +172,7 @@ namespace UT
             var engine = CreateEngine(CreateMockFs(file, new Mock<IDirectory>()));
 
             var ex = Assert.Throws<IOException>(() =>
-                engine.ProcessRow(TransferAction.Copy, @"C:\src.txt", @"D:\DestDir\", TransferMode.FolderAsIs, false, 1));
+                engine.ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\src.txt", Destination = @"D:\DestDir\", Mode = TransferMode.FolderAsIs }, 1));
             Assert.Equal("Test Error", ex.Message);
         }
 
@@ -187,7 +187,7 @@ namespace UT
             var dir = new Mock<IDirectory>();
             dir.Setup(d => d.Exists(@"D:\dest")).Returns(true);
 
-            CreateEngine(CreateMockFs(file, dir)).ProcessRow(TransferAction.Copy, @"C:\src.txt", @"D:\dest", TransferMode.FolderAsIs, true, 1);
+            CreateEngine(CreateMockFs(file, dir)).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\src.txt", Destination = @"D:\dest", Mode = TransferMode.FolderAsIs, AddDate = true }, 1);
 
             file.Verify(f => f.Copy(@"C:\src.txt", It.IsRegex(@"src_\d{14}_1\.txt$"), true), Times.Once);
         }
@@ -202,7 +202,7 @@ namespace UT
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\Folder\file.txt", new MockFileData("data") } });
 
             Assert.Throws<TransferException>(() =>
-                CreateEngine(mockFs).ProcessRow(TransferAction.Copy, @"C:\Folder", @"C:\Folder\Sub", TransferMode.FolderAsIs, false, 1));
+                CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\Folder", Destination = @"C:\Folder\Sub", Mode = TransferMode.FolderAsIs }, 1));
         }
 
         [Fact]
@@ -210,7 +210,7 @@ namespace UT
         {
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\SrcDir\Sub\file.txt", new MockFileData("data") } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Copy, @"C:\SrcDir", @"D:\Dest", TransferMode.FolderAsIs, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\SrcDir", Destination = @"D:\Dest", Mode = TransferMode.FolderAsIs }, 1);
 
             Assert.True(mockFs.File.Exists(@"D:\Dest\SrcDir\Sub\file.txt"));
             Assert.True(mockFs.File.Exists(@"C:\SrcDir\Sub\file.txt"));
@@ -221,7 +221,7 @@ namespace UT
         {
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\SrcDir\Sub\file.txt", new MockFileData("data") } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Copy, @"C:\SrcDir", @"D:\Dest", TransferMode.ExtractContents, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\SrcDir", Destination = @"D:\Dest", Mode = TransferMode.ExtractContents }, 1);
 
             Assert.True(mockFs.File.Exists(@"D:\Dest\Sub\file.txt"));
             Assert.False(mockFs.Directory.Exists(@"D:\Dest\SrcDir"));
@@ -237,7 +237,7 @@ namespace UT
                 { @"C:\SrcDir\Empty\", new MockDirectoryData() },
             });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Move, @"C:\SrcDir", @"D:\Dest", TransferMode.FolderAsIs, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Move, Source = @"C:\SrcDir", Destination = @"D:\Dest", Mode = TransferMode.FolderAsIs }, 1);
 
             Assert.True(mockFs.File.Exists(@"D:\Dest\SrcDir\file.txt"));
             Assert.True(mockFs.File.Exists(@"D:\Dest\SrcDir\Sub\Deep\file2.txt"));
@@ -250,7 +250,7 @@ namespace UT
         {
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\SrcDir\file.txt", new MockFileData("data") } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Copy, @"C:\SrcDir", @"D:\Dest", TransferMode.FolderAsIs, true, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\SrcDir", Destination = @"D:\Dest", Mode = TransferMode.FolderAsIs, AddDate = true }, 1);
 
             string dir = Assert.Single(mockFs.Directory.GetDirectories(@"D:\Dest"));
             Assert.Matches(@"SrcDir_\d{14}$", dir);
@@ -262,7 +262,7 @@ namespace UT
         {
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\SrcDir\file.txt", new MockFileData("data") } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Copy, @"C:\SrcDir", @"D:\Dest", TransferMode.ExtractContents, true, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\SrcDir", Destination = @"D:\Dest", Mode = TransferMode.ExtractContents, AddDate = true }, 1);
 
             Assert.Matches(@"file_\d{14}\.txt$", Assert.Single(mockFs.Directory.GetFiles(@"D:\Dest")));
         }
@@ -276,7 +276,7 @@ namespace UT
                 { @"D:\DestDir\SrcDir\file.txt", new MockFileData("old") }
             });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Copy, @"C:\SrcDir", @"D:\DestDir", TransferMode.FolderAsIs, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\SrcDir", Destination = @"D:\DestDir", Mode = TransferMode.FolderAsIs }, 1);
 
             Assert.Equal("new", mockFs.File.ReadAllText(@"D:\DestDir\SrcDir\file.txt"));
             _mockLogger.Verify(l => l(It.Is<string>(s => s.Contains("file.txt"))), Times.Once);
@@ -294,7 +294,7 @@ namespace UT
             dir.Setup(d => d.GetFiles(@"C:\SrcDir")).Returns(new[] { @"C:\SrcDir\a.txt", @"C:\SrcDir\b.txt" });
 
             Assert.Throws<IOException>(() =>
-                CreateEngine(CreateMockFs(file, dir)).ProcessRow(TransferAction.Copy, @"C:\SrcDir", @"D:\DestDir", TransferMode.FolderAsIs, false, 1));
+                CreateEngine(CreateMockFs(file, dir)).ProcessRow(new TransferTask { Action = TransferAction.Copy, Source = @"C:\SrcDir", Destination = @"D:\DestDir", Mode = TransferMode.FolderAsIs }, 1));
 
             // 失敗した後のファイルは処理されない
             file.Verify(f => f.Copy(@"C:\SrcDir\b.txt", It.IsAny<string>(), It.IsAny<bool>()), Times.Never);
@@ -309,7 +309,7 @@ namespace UT
         {
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\file.txt", new MockFileData("data") } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Delete, @"C:\file.txt", "", TransferMode.DeleteAll, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Delete, Source = @"C:\file.txt", Destination = "", Mode = TransferMode.DeleteAll }, 1);
 
             Assert.False(mockFs.File.Exists(@"C:\file.txt"));
         }
@@ -320,7 +320,7 @@ namespace UT
             var readOnlyFile = new MockFileData("data") { Attributes = FileAttributes.ReadOnly };
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\readonly.txt", readOnlyFile } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Delete, @"C:\readonly.txt", "", TransferMode.DeleteAll, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Delete, Source = @"C:\readonly.txt", Destination = "", Mode = TransferMode.DeleteAll }, 1);
 
             Assert.False(mockFs.File.Exists(@"C:\readonly.txt"));
         }
@@ -330,7 +330,7 @@ namespace UT
         {
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\TgtDir\Sub\file.txt", new MockFileData("data") } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Delete, @"C:\TgtDir", "", TransferMode.DeleteAll, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Delete, Source = @"C:\TgtDir", Destination = "", Mode = TransferMode.DeleteAll }, 1);
 
             Assert.False(mockFs.Directory.Exists(@"C:\TgtDir"));
         }
@@ -344,7 +344,7 @@ namespace UT
                 { @"C:\TgtDir\Sub\file.txt", new MockFileData("data") },
             });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Delete, @"C:\TgtDir", "", TransferMode.DeleteKeepParent, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Delete, Source = @"C:\TgtDir", Destination = "", Mode = TransferMode.DeleteKeepParent }, 1);
 
             Assert.True(mockFs.Directory.Exists(@"C:\TgtDir"));
             Assert.Empty(mockFs.Directory.GetFileSystemEntries(@"C:\TgtDir"));
@@ -355,7 +355,7 @@ namespace UT
         {
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\TgtDir\Sub\file.txt", new MockFileData("data") } });
 
-            CreateEngine(mockFs).ProcessRow(TransferAction.Delete, @"C:\TgtDir", "", TransferMode.DeleteFilesOnly, false, 1);
+            CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Delete, Source = @"C:\TgtDir", Destination = "", Mode = TransferMode.DeleteFilesOnly }, 1);
 
             Assert.True(mockFs.Directory.Exists(@"C:\TgtDir\Sub"));
             Assert.False(mockFs.File.Exists(@"C:\TgtDir\Sub\file.txt"));
@@ -367,7 +367,7 @@ namespace UT
             var mockFs = new MockFileSystem(new Dictionary<string, MockFileData> { { @"C:\TgtDir\file.txt", new MockFileData("data") } });
 
             Assert.Throws<TransferException>(() =>
-                CreateEngine(mockFs).ProcessRow(TransferAction.Delete, @"C:\TgtDir", "", TransferMode.FolderAsIs, false, 1));
+                CreateEngine(mockFs).ProcessRow(new TransferTask { Action = TransferAction.Delete, Source = @"C:\TgtDir", Destination = "", Mode = TransferMode.FolderAsIs }, 1));
 
             Assert.True(mockFs.File.Exists(@"C:\TgtDir\file.txt"));
         }
@@ -381,7 +381,7 @@ namespace UT
             file.Setup(f => f.Delete(@"C:\locked.txt")).Throws(new IOException("Lock Error"));
 
             Assert.Throws<IOException>(() =>
-                CreateEngine(CreateMockFs(file, new Mock<IDirectory>())).ProcessRow(TransferAction.Delete, @"C:\locked.txt", "", TransferMode.DeleteAll, false, 1));
+                CreateEngine(CreateMockFs(file, new Mock<IDirectory>())).ProcessRow(new TransferTask { Action = TransferAction.Delete, Source = @"C:\locked.txt", Destination = "", Mode = TransferMode.DeleteAll }, 1));
         }
 
         #endregion

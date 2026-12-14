@@ -50,8 +50,8 @@ namespace UT
 
         public void Dispose() => _configFiles.Dispose();
 
-        private void Deploy() => _engine.ProcessRow(TransferAction.Deploy, Release, Target, TransferMode.DeployReplace, false, 1);
-        private bool Undo() => _engine.ProcessRow(TransferAction.Restore, FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Target, TransferMode.RestoreReplace, false, 1);
+        private void Deploy() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Deploy, Source = Release, Destination = Target, Mode = TransferMode.DeployReplace }, 1);
+        private bool Undo() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Restore, Source = FileTransferEngine.DeployBackupRoot(_config, "v1.2.0"), Destination = Target, Mode = TransferMode.RestoreReplace }, 1);
         private string Read(string path) => _mock.File.ReadAllText(path);
 
         /// <summary>本番が配置の前の状態（旧版）のままか</summary>
@@ -124,12 +124,12 @@ namespace UT
         {
             // リリース用：1. 業務データをバックアップ → 2. 配置。1行目のバックアップのコピー中に容量不足で止まる（2行目は実行されない）
             _fs.FailAfterCopies(1);
-            Assert.Throws<IOException>(() => _engine.ProcessRow(TransferAction.Backup, Data, DataBackupRoot, TransferMode.BackupCopy, false, 1));
+            Assert.Throws<IOException>(() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Backup, Source = Data, Destination = DataBackupRoot, Mode = TransferMode.BackupCopy }, 1));
             _fs.FreeUp();
 
             // 取り消し用（逆の順番）：1. 配置を戻す → 2. 業務データを戻す。どちらもバックアップがないので、何もしない
             Assert.False(Undo());
-            Assert.False(_engine.ProcessRow(TransferAction.Restore, DataBackupRoot, Data, TransferMode.RestoreReplace, false, 2));
+            Assert.False(_engine.ProcessRow(new TransferTask { Action = TransferAction.Restore, Source = DataBackupRoot, Destination = Data, Mode = TransferMode.RestoreReplace }, 2));
 
             AssertOldVersion();
             Assert.Equal("リリース前", Read($@"{Data}\data.txt"));
@@ -223,13 +223,13 @@ namespace UT
             string snapshot = Path.Combine(DataBackupRoot, FileTransferEngine.SnapshotName(Data));
             _fs.FailAfterCopies(1);
 
-            Assert.Throws<IOException>(() => _engine.ProcessRow(TransferAction.Backup, Data, DataBackupRoot, TransferMode.BackupCopy, false, 1));
+            Assert.Throws<IOException>(() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Backup, Source = Data, Destination = DataBackupRoot, Mode = TransferMode.BackupCopy }, 1));
 
             Assert.Equal("リリース前", Read($@"{Data}\data.txt"));
             Assert.False(_mock.Directory.Exists(snapshot)); // 「バックアップ済み」と誤解されない
 
             _fs.FreeUp();
-            _engine.ProcessRow(TransferAction.Backup, Data, DataBackupRoot, TransferMode.BackupCopy, false, 1);
+            _engine.ProcessRow(new TransferTask { Action = TransferAction.Backup, Source = Data, Destination = DataBackupRoot, Mode = TransferMode.BackupCopy }, 1);
 
             Assert.Equal("リリース前", Read($@"{snapshot}\data.txt"));
             Assert.Equal("a", Read($@"{snapshot}\sub\a.txt"));

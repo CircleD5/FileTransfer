@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Abstractions;
 using System.Linq;
 using System.Text;
 
@@ -15,7 +16,15 @@ namespace FileTransfer2
         /// </summary>
         public static List<TransferTask> Load(string filePath)
         {
-            return File.ReadAllLines(filePath, Encoding.UTF8)
+            return Load(new FileSystem(), filePath);
+        }
+
+        /// <summary>
+        /// Load と同じ。ファイルは fileSystem で読む（テストで偽物に差し替えられるように）。
+        /// </summary>
+        public static List<TransferTask> Load(IFileSystem fileSystem, string filePath)
+        {
+            return fileSystem.File.ReadAllLines(filePath, Encoding.UTF8)
                        .Where(line => !string.IsNullOrWhiteSpace(line))
                        .Select(TransferTask.FromTsvLine)
                        .ToList();

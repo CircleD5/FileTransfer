@@ -25,6 +25,7 @@ namespace FileTransfer2
         private readonly Messages _msg;   // 画面やログに出す文言（_config.Msg の短縮）
         private readonly PlanRunner _runner;
         private readonly LeftFiles _leftFiles; // 取り消しで本番から外れたファイル
+        private readonly AutoRunner _autoRunner; // 自動処理（Plan フォルダの計画ファイルを実行する）
         private Timer _autoRunTimer;
 
         // 取り消しの履歴（RefreshRestoreHistory で作り直す）
@@ -50,6 +51,7 @@ namespace FileTransfer2
             var fileSystem = new FileSystem();
             _runner = new PlanRunner(_config, new FileTransferEngine(WriteLog, _config, fileSystem), WriteLog);
             _leftFiles = new LeftFiles(_config, fileSystem);
+            _autoRunner = new AutoRunner(_config, _runner, fileSystem, WriteLog);
             _runner.RunningChanged += runner_RunningChanged;
             _runner.ProgressChanged += text => lblProgress.Text = text;
 
@@ -523,129 +525,14 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// Plan フォルダの計画ファイル（TSV）を1つずつ実行する。計画ファイルはファイル操作の計画として扱う
-        /// （配置・バックアップ・取り消しの行は入力エラーになる。リリースを自動で実行すると、事故のもとになるため）。
-        /// 一覧（グリッド）は使わないので、画面で編集中の内容には影響しない。
+        /// タイマーが来たら、Plan フォルダの計画ファイルを実行する（AutoRunner）。止めるべきなら、チェックを外す。
         /// </summary>
         private async void AutoRunTimer_Tick(object sender, EventArgs e)
         {
-            if (_runner.IsRunning) return; // 手動で実行中なら、次の機会に回す
-
             _autoRunTimer.Stop();
-            try
-            {
-                foreach (string planPath in Directory.GetFiles(_config.GetFullPath(_config.AutoRunPlanDir), "*.tsv"))
-                {
-                    if (!chkAutoRun.Checked) break;
-
-                    if (IsFileLocked(planPath))
-                    {
-                        WriteLog(Messages.Format(_msg.AutoRun.SkipLock, Path.GetFileName(planPath)));
-                        continue;
-                    }
-
-                    WriteLog(Messages.Format(_msg.AutoRun.Detect, Path.GetFileName(planPath)));
-                    RunResult result = await RunPlanFileAsync(planPath);
-                    // 画面からの実行の最中だった（このファイルは始めていない）なら、次の機会に回す
-                    if (result == RunResult.NotStarted) break;
-
-                    // 中止した計画は、最後まで終わっていないので Error へ移す（Plan に残すと、次の機会にまた実行されてしまう）
-                    MovePlanFile(planPath, result == RunResult.Succeeded);
-                    if (result == RunResult.Stopped)
-                    {
-                        // 中止が押されたら、ほかの計画ファイルも実行せず、自動処理を止める（チェックを外す）
-                        chkAutoRun.Checked = false;
-                        break;
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                WriteLog(Messages.Format(_msg.AutoRun.Error, ex.Message));
-            }
-            finally
-            {
-                if (chkAutoRun.Checked) _autoRunTimer.Start();
-            }
-        }
-
-        /// <summary>
-        /// 自動処理：計画ファイル1つを読み込んで、ファイル操作の計画として実行する。読み込めなかったときは Failed。
-        /// </summary>
-        private async Task<RunResult> RunPlanFileAsync(string planPath)
-        {
-            List<TransferTask> tasks;
-            try
-            {
-                tasks = TaskFile.Load(planPath);
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                WriteLog(Messages.Format(_msg.AutoRun.Error, ex.Message));
-                return RunResult.Failed;
-            }
-            // 自動処理は一覧を使わないので、行の状態は画面に出さない
-            return await _runner.RunAsync(tasks, PlanKind.FileOperation, 1, null, new List<RowOutcome>());
-        }
-
-        /// <summary>
-        /// 実行し終えた計画ファイルを、成功なら Done、失敗なら Error フォルダへ移す。
-        /// </summary>
-        private void MovePlanFile(string planPath, bool succeeded)
-        {
-            string fileName = Path.GetFileName(planPath);
-
-            if (succeeded && TryMoveFile(planPath, _config.AutoRunDoneDir))
-            {
-                WriteLog(Messages.Format(_msg.AutoRun.Done, fileName));
-                return;
-            }
-            if (TryMoveFile(planPath, _config.AutoRunErrorDir))
-            {
-                WriteLog(Messages.Format(_msg.AutoRun.Failed, fileName));
-                return;
-            }
-
-            // Plan フォルダに残ったままだと同じ計画を何度も実行してしまうため、自動処理を止める
-            WriteLog(Messages.Format(_msg.AutoRun.Stopped, fileName));
-            chkAutoRun.Checked = false;
-        }
-
-        /// <summary>
-        /// ファイルを指定フォルダへ移す。同じ名前があれば日時（さらに同じなら連番）を付ける。成功したら true。
-        /// </summary>
-        private bool TryMoveFile(string filePath, string destDirSetting)
-        {
-            try
-            {
-                string destDir = _config.GetFullPath(destDirSetting);
-                string name = Path.GetFileNameWithoutExtension(filePath);
-                string ext = Path.GetExtension(filePath);
-                string stamp = DateTime.Now.ToString("yyyyMMddHHmmss");
-                string destPath = Path.Combine(destDir, name + ext);
-                for (int counter = 0; File.Exists(destPath); counter++)
-                {
-                    // plan.tsv → plan_日時.tsv → plan_日時_1.tsv → plan_日時_2.tsv …
-                    if (counter == 0) destPath = Path.Combine(destDir, $"{name}_{stamp}{ext}");
-                    else destPath = Path.Combine(destDir, $"{name}_{stamp}_{counter}{ext}");
-                }
-                File.Move(filePath, destPath);
-                return true;
-            }
-            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
-            {
-                WriteLog(Messages.Format(_msg.AutoRun.Error, ex.Message));
-                return false;
-            }
-        }
-
-        /// <summary>
-        /// ほかのプログラムがファイルを開いている（まだ書き込み中の）かどうか。開けなければ書き込み中とみなす。
-        /// </summary>
-        private bool IsFileLocked(string filePath)
-        {
-            try { using (File.Open(filePath, FileMode.Open, FileAccess.Read, FileShare.None)) { return false; } }
-            catch (IOException) { return true; }
+            bool keepOn = await _autoRunner.RunPendingAsync(() => chkAutoRun.Checked);
+            if (!keepOn) chkAutoRun.Checked = false;
+            if (chkAutoRun.Checked) _autoRunTimer.Start();
         }
 
         #endregion

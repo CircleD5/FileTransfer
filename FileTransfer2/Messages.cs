@@ -199,6 +199,8 @@ namespace FileTransfer2
         public string Conflict { get; set; }
         public string Avoided { get; set; }
         public string LinkAvoided { get; set; }
+        /// <summary>転送元・転送先がリンクを通っているので止めた（{0}=リンクのフォルダ）</summary>
+        public string PathThroughLink { get; set; }
         public string SnapshotInUse { get; set; }
         public string SourceMustBeFolder { get; set; }
         public string DeployNoReleaseId { get; set; }

@@ -39,8 +39,8 @@ namespace UT
 
         public void Dispose() => _configFiles.Dispose();
 
-        private void Backup() => _engine.ProcessRow(TransferAction.Backup, Data, Root, TransferMode.BackupCopy, false, 1);
-        private void Restore() => _engine.ProcessRow(TransferAction.Restore, Root, Data, TransferMode.RestoreReplace, false, 1);
+        private void Backup() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Backup, Source = Data, Destination = Root, Mode = TransferMode.BackupCopy }, 1);
+        private void Restore() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Restore, Source = Root, Destination = Data, Mode = TransferMode.RestoreReplace }, 1);
         private string Read(string path) => _fs.File.ReadAllText(path);
 
         #region バックアップ
@@ -83,7 +83,7 @@ namespace UT
             _configFiles.WriteForbiddenPaths($@"{Data}\sub");
             var engine = new FileTransferEngine(new Mock<Action<string>>().Object, _configFiles.LoadConfig(), _fs);
 
-            engine.ProcessRow(TransferAction.Backup, Data, Root, TransferMode.BackupCopy, false, 1);
+            engine.ProcessRow(new TransferTask { Action = TransferAction.Backup, Source = Data, Destination = Root, Mode = TransferMode.BackupCopy }, 1);
 
             Assert.Equal("リリース前", Read($@"{Snapshot}\data.txt"));
             Assert.False(_fs.Directory.Exists($@"{Snapshot}\sub"));
@@ -93,7 +93,7 @@ namespace UT
         public void 退避_バックアップ先がバックアップするフォルダの中にある場合_エラーになる()
         {
             Assert.Throws<TransferException>(() =>
-                _engine.ProcessRow(TransferAction.Backup, Data, $@"{Data}\backup", TransferMode.BackupCopy, false, 1));
+                _engine.ProcessRow(new TransferTask { Action = TransferAction.Backup, Source = Data, Destination = $@"{Data}\backup", Mode = TransferMode.BackupCopy }, 1));
         }
 
         #endregion
@@ -293,7 +293,7 @@ namespace UT
             Restore();
             _fs.AddFile($@"{Data}\after.txt", new MockFileData("取り消し後に作った"));
 
-            Assert.False(_engine.ProcessRow(TransferAction.Restore, Root, Data, TransferMode.RestoreReplace, false, 1));
+            Assert.False(_engine.ProcessRow(new TransferTask { Action = TransferAction.Restore, Source = Root, Destination = Data, Mode = TransferMode.RestoreReplace }, 1));
 
             Assert.True(_fs.File.Exists($@"{Data}\after.txt"));
             Assert.Empty(_fs.Directory.GetDirectories(Root, FileTransferEngine.SnapshotName(Data) + ".rolledback_*"));
@@ -351,7 +351,7 @@ namespace UT
             _fs.AddDirectory($@"{Data}\backup");
 
             Assert.Throws<TransferException>(() =>
-                _engine.ProcessRow(TransferAction.Restore, $@"{Data}\backup", Data, TransferMode.RestoreReplace, false, 1));
+                _engine.ProcessRow(new TransferTask { Action = TransferAction.Restore, Source = $@"{Data}\backup", Destination = Data, Mode = TransferMode.RestoreReplace }, 1));
 
             Assert.Equal("リリース前", Read($@"{Data}\data.txt"));
         }
@@ -359,7 +359,7 @@ namespace UT
         [Fact]
         public void 取り消し_バックアップがない場合_取り消し済みとして何もしない()
         {
-            Assert.False(_engine.ProcessRow(TransferAction.Restore, Root, Data, TransferMode.RestoreReplace, false, 1));
+            Assert.False(_engine.ProcessRow(new TransferTask { Action = TransferAction.Restore, Source = Root, Destination = Data, Mode = TransferMode.RestoreReplace }, 1));
 
             Assert.Equal("リリース前", Read($@"{Data}\data.txt"));
         }
@@ -372,8 +372,8 @@ namespace UT
             _fs.AddFile($@"{release}\App.exe", new MockFileData("new"));
             _fs.AddFile($@"{target}\App.exe", new MockFileData("old"));
             string deployRoot = FileTransferEngine.DeployBackupRoot(_config, "v1.2.0");
-            void Deploy() => _engine.ProcessRow(TransferAction.Deploy, release, target, TransferMode.DeployReplace, false, 1);
-            void Undo() => _engine.ProcessRow(TransferAction.Restore, deployRoot, target, TransferMode.RestoreReplace, false, 1);
+            void Deploy() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Deploy, Source = release, Destination = target, Mode = TransferMode.DeployReplace }, 1);
+            void Undo() => _engine.ProcessRow(new TransferTask { Action = TransferAction.Restore, Source = deployRoot, Destination = target, Mode = TransferMode.RestoreReplace }, 1);
 
             Deploy();
             Undo();
