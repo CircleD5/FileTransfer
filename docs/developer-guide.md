@@ -254,7 +254,7 @@ cmbProfiles_SelectedIndexChanged
 |---|---|
 | `FileTransferEngineTests` / `DeployTests` / `BackupRestoreTests` / `AvoidTests` | ファイル操作（`MockFileSystem` で、実際のファイルは触らない）。`AvoidTests` は触らない場所 |
 | `DiskFullTests` | 配置・バックアップ・取り消しの途中で容量不足や書き込みの失敗が起きても、再実行か取り消しで元に戻ること |
-| `CrashPointTests` | 配置・取り消し・確定・別のドライブへの移動の、どこで落ちても、もう一度で収まり、何も残らないこと（k 回目で落とす、を全部試す） |
+| `CrashPointTests` | 配置・バックアップ・取り消し・外れたファイルの「残す」・確定・別のドライブへの移動の、どこで落ちても、もう一度で収まり、何も残らないこと（k 回目で落とす、を全部試す） |
 | `DurableFileTests` | 書き切って書く・移すこと（書きかけが残っても、正式な名前のファイルは前のまま） |
 | `PerformanceTests` | 本物のディスクで、大きさの違うファイルを2回リリースして取り消し、時間を測る。3分間繰り返すものもある。**ふだんは流さない**（数百 MB を書く。下を参照） |
 | `RealFileSystemTests` | 本物のファイルでしか確かめられないもの（ジャンクションの先を消さない、使用中の印） |

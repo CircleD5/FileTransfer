@@ -235,6 +235,90 @@ namespace UT
             });
         }
 
+        [Fact]
+        public void バックアップの途中のどこで落ちても_元は変わらず_もう一度バックアップして取り消せば_増えたデータは外れたファイルに残る()
+        {
+            const string data = @"D:\BizData";
+            const string backupRoot = @"D:\DataBackup\v1.2.0";   // 利用者が決めたバックアップ先
+            var original = new Dictionary<string, string> { { "a.csv", "A" }, { @"sub\b.csv", "B" }, { @"sub\c.csv", "C" } };
+            var backup = new TransferTask { Action = TransferAction.Backup, Source = data, Destination = backupRoot, Mode = TransferMode.BackupCopy };
+            var undo = new TransferTask { Action = TransferAction.Restore, Source = backupRoot, Destination = data, Mode = TransferMode.RestoreReplace };
+            string snapshot = Path.Combine(backupRoot, FileTransferEngine.SnapshotName(data));
+            Action<IFileSystem> prepare = WithFolder(fs =>
+            {
+                foreach (KeyValuePair<string, string> file in original) fs.File.WriteAllText(Path.Combine(data, file.Key), file.Value);
+            }, data + @"\sub");
+
+            ForEachCrashPoint(prepare, fs => Run(fs, backup), (fs, k) =>
+            {
+                // 元は変わらない。バックアップのフォルダがあれば、中身はそろっている（K2）
+                Assert.Equal(original, Contents(fs, data));
+                if (fs.Directory.Exists(snapshot)) Assert.Equal(original, Contents(fs, snapshot));
+
+                // もう一度バックアップすれば、そろう
+                Run(fs, backup);
+                Assert.Equal(original, Contents(fs, snapshot));
+
+                // その後に増えたデータは、取り消すと外れたファイルとして残り、片付けると何も残らない
+                fs.File.WriteAllText(Path.Combine(data, "after.csv"), "後のデータ");
+                Run(fs, undo);
+                Assert.Equal(original, Contents(fs, data));
+                var leftFiles = new LeftFiles(_config, fs);
+                List<LeftFolder> found = leftFiles.Find(new[] { undo });
+                Assert.Contains(found, left => Contents(fs, left.Folder).Any(file => file.Key == "after.csv" && file.Value == "後のデータ"));
+                leftFiles.Delete(found);
+                Assert.Empty(fs.Directory.GetFileSystemEntries(backupRoot)); // 利用者が決めたフォルダは残るが、中は空
+            });
+        }
+
+        [Fact]
+        public void 外れたファイルを別のドライブへ残す途中のどこで落ちても_なくならず_もう一度残せば片付く()
+        {
+            // 残す先を、バックアップ先（C:）とは別のドライブにする（コピー → 書き切る → 元を消す、の途中も試す）
+            Dictionary<string, string> settings = _configFiles.ValidSettings();
+            settings["LeftFilesDir"] = @"E:\LeftFiles";
+            _configFiles.WriteSettings(settings);
+            _configFiles.WriteDeployKeep(Target + @"\settings.config", Target + @"\Logs");
+            AppConfig config = _configFiles.LoadConfig();
+            var added = new Dictionary<string, string> { { @"Logs\after.log", "リリースの後のログ" }, { "new.dat", "リリースの後のデータ" } };
+
+            Action<IFileSystem> prepare = fs =>
+            {
+                Run(fs, DeployTask);
+                foreach (KeyValuePair<string, string> file in added) fs.File.WriteAllText(Path.Combine(Target, file.Key), file.Value);
+                Run(fs, UndoTask);
+            };
+            Action<IFileSystem> keep = fs =>
+            {
+                var leftFiles = new LeftFiles(config, fs);
+                leftFiles.Keep(leftFiles.Find(new[] { UndoTask }), leftFiles.NewDestination(DateTime.Now), config.Msg);
+            };
+
+            ForEachCrashPoint(prepare, keep, (fs, k) =>
+            {
+                // なくならない：どのファイルも、置き場所か残す先のどこかに、そのままある（F1）
+                foreach (KeyValuePair<string, string> file in added)
+                    Assert.True(FilesNamed(fs, file.Key).Contains(file.Value), $"{k} 回目で落ちたとき、{file.Key} がなくなった");
+
+                // 次に起動したとき、まだ置き場所に残っていれば、また聞かれて残す。そうすれば置き場所には何も残らない
+                if (new LeftFiles(config, fs).Find(new[] { UndoTask }).Count > 0) keep(fs);
+                Assert.Empty(new LeftFiles(config, fs).Find(new[] { UndoTask }));
+                new LeftFiles(config, fs).DeleteEmptyReleaseFolders(new[] { UndoTask }); // 計画が完了したとき（MainForm.RefreshRestoreHistory）
+                AssertNothingLeft(fs, $"{k} 回目で落ちたとき、残した後にバックアップ先に残ったものがある");
+                foreach (KeyValuePair<string, string> file in added)
+                    Assert.Contains(file.Value, Contents(fs, @"E:\LeftFiles").Where(entry => entry.Key.EndsWith(@"\" + file.Key)).Select(entry => entry.Value));
+            });
+        }
+
+        /// <summary>ディスク全体から、相対パスが relative で終わるファイルの中身を集める（どこに移ったかを問わず探す）</summary>
+        private static List<string> FilesNamed(IFileSystem fs, string relative)
+        {
+            return new[] { @"C:\", @"D:\", @"E:\" }.Where(drive => fs.Directory.Exists(drive))
+                     .SelectMany(drive => fs.Directory.GetFiles(drive, "*", SearchOption.AllDirectories))
+                     .Where(path => path.EndsWith(@"\" + relative, StringComparison.OrdinalIgnoreCase))
+                     .Select(path => fs.File.ReadAllText(path)).ToList();
+        }
+
         /// <summary>バックアップ先のリリース番号のフォルダが残っていない（残っていれば、中身を書いて失敗する）</summary>
         private void AssertNothingLeft(IFileSystem fs, string message)
         {

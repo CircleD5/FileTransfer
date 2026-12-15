@@ -322,6 +322,7 @@ namespace FileTransfer2
             PlanSet plans = RestorePlan.Classify(_config.GetFullPath(_config.RestorePlansDir), _config, _leftFiles, Directory.Exists);
             foreach (string error in plans.Errors) WriteLog(Messages.Format(_msg.Profile.RestorePlanLoadFailed, error));
             foreach (string path in plans.Completed) DeleteCompletedPlan(path);
+            _leftFiles.DeleteEmptyReleaseFolders(plans.CompletedTasks);
 
             _pendingPlans = plans.Pending;
             _planTasks = plans.Tasks;

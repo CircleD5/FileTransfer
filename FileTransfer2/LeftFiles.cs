@@ -204,21 +204,37 @@ namespace FileTransfer2
         }
 
         /// <summary>
+        /// 完了した計画が指していた、配置のリリース番号のフォルダが空で残っていれば消す。
+        /// </summary>
+        /// <remarks>
+        /// ふつうは、取り消し・外れたファイルの片付けの最後に消えている。その最後の1つの手前で落ちると、
+        /// 空のフォルダだけが残り、片付けるものがもうないので、ここで消す（落ちる場所を全部試すテストで見つけた）。
+        /// 利用者が決めたバックアップ先は消さない（FileTransferEngine.DeleteEmptyReleaseFolder）。
+        /// </remarks>
+        public void DeleteEmptyReleaseFolders(IEnumerable<TransferTask> restoreTasks)
+        {
+            foreach (TransferTask task in restoreTasks)
+                FileTransferEngine.DeleteEmptyReleaseFolder(_fs, _config, FileTransferEngine.ToFullPath(task.Source, _config));
+        }
+
+        /// <summary>
         /// 置き場所（中のファイルも）と、その一覧を消す。
         /// </summary>
         /// <remarks>
         /// <para>読み取り専用のファイルも消せるよう、属性を戻してから消す（権限がないものは消せず、例外になる）。</para>
-        /// <para>一覧は置き場所の後に消す（間で落ちても、残るのは中身のない一覧だけで、Find には出てこない）。</para>
+        /// <para>一覧は置き場所の前に消す。間で落ちても、残るのは置き場所なので、次に起動したときにまた聞いて片付く
+        /// （一覧がないので、種類は「分からない」と出る）。逆の順番だと、置き場所のない一覧が残り、Find に出てこないので二度と片付かない
+        /// （落ちる場所を全部試すテストで見つけた）。</para>
         /// <para>最後に、配置のリリース番号のフォルダが空になっていれば消す（FileTransferEngine.DeleteEmptyReleaseFolder）。</para>
         /// <para>取り消しの途中で落ちて残った、置き場所の作りかけ（〇〇.left_日時.tmp）も消す。
         /// 中身は 〇〇.rolledback_日時 にも丸ごとあり、そちらを残す・消すと決めた時点で要らなくなるため。</para>
         /// </remarks>
         private void DeleteFolder(LeftFolder left)
         {
-            DeleteTree(left.Folder);
             string list = left.Folder + ListSuffix;
             if (_fs.File.Exists(list)) _fs.File.Delete(list);
             if (_fs.File.Exists(list + DurableFile.TempSuffix)) _fs.File.Delete(list + DurableFile.TempSuffix); // 一覧の書きかけ（書いている途中で落ちた）
+            DeleteTree(left.Folder);
 
             string root = _fs.Path.GetDirectoryName(left.Folder);
             string name = FileTransferEngine.SnapshotName(left.Target);

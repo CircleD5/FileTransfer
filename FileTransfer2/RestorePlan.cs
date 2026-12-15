@@ -224,7 +224,11 @@ namespace FileTransfer2
                     pending.Add(name);
                 }
                 else if (hasLeftFiles) set.LeftTasks.AddRange(tasks);
-                else set.Completed.Add(path);
+                else
+                {
+                    set.Completed.Add(path);
+                    set.CompletedTasks.AddRange(tasks);
+                }
             }
             set.Pending = NewestFirst(pending);
             return set;
@@ -305,6 +309,8 @@ namespace FileTransfer2
         public List<TransferTask> LeftTasks { get; } = new List<TransferTask>();
         /// <summary>完了した（何も残っていない）計画のファイル</summary>
         public List<string> Completed { get; } = new List<string>();
+        /// <summary>Completed の計画の行（指していたリリース番号のフォルダが空で残っていれば、片付けるため）</summary>
+        public List<TransferTask> CompletedTasks { get; } = new List<TransferTask>();
         /// <summary>読み込めなかった計画の理由</summary>
         public List<string> Errors { get; } = new List<string>();
     }
