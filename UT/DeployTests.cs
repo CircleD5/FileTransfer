@@ -295,6 +295,80 @@ namespace UT
         }
 
         [Fact]
+        public void 確定した後もpathは残り_同じ名前の別の本番への配置は適用済みとみなさずエラーになる()
+        {
+            Deploy();
+            FinalizeRow();
+            Assert.Equal(Target, Read(_backup + ".path"));                // 状態 D でも、.done がどの本番のものかが分かる
+
+            // 別の本番（D:\Other）が同じ名前になったとする：D:\Other から見ると、.done は他人の印
+            _fs.AddFile(@"D:\Other\a.txt", new MockFileData("別の本番"));
+            _fs.File.WriteAllText(_backup + ".path", @"D:\Other");
+
+            var ex = Assert.Throws<TransferException>(() => Deploy());
+
+            Assert.Equal(Messages.Format(_config.Msg.Transfer.SnapshotNameConflict, _backup + ".path", @"D:\Other", Target), ex.Message);
+        }
+
+        /// <summary>配置のリリース番号のフォルダ（BackupDir\v1.2.0）</summary>
+        private string ReleaseRoot => FileTransferEngine.DeployBackupRoot(_config, "v1.2.0");
+
+        [Fact]
+        public void 取り消すと_pathも_空になったリリース番号のフォルダも消え_何も残らない()
+        {
+            Deploy();
+            Undo();
+
+            Assert.False(_fs.File.Exists(_backup + ".path"));
+            Assert.False(_fs.Directory.Exists(ReleaseRoot));
+            Assert.True(_fs.Directory.Exists(_config.BackupDir));            // BackupDir そのものは消さない
+        }
+
+        [Fact]
+        public void 取り消しても_同じリリース番号の別の本番のバックアップがあれば_フォルダは残る()
+        {
+            _fs.AddFile(@"D:\App2\a.txt", new MockFileData("別の本番"));
+            Deploy();
+            _engine.ProcessRow(new TransferTask { Action = TransferAction.Deploy, Source = Release, Destination = @"D:\App2", Mode = TransferMode.DeployReplace }, 1);
+
+            Undo();
+
+            string other = Path.Combine(ReleaseRoot, FileTransferEngine.SnapshotName(@"D:\App2"));
+            Assert.True(_fs.Directory.Exists(other));
+            Assert.True(_fs.File.Exists(other + ".path"));
+            Assert.True(_fs.File.Exists(other + ".done"));
+            Assert.False(_fs.File.Exists(_backup + ".path"));
+        }
+
+        [Fact]
+        public void 取り消しで外れたファイルがあると_片付けるまでフォルダは残り_片付けると消える()
+        {
+            Deploy();
+            _fs.AddFile($@"{Target}\Logs\after.log", new MockFileData("リリースの後のログ"));
+            Undo();
+            Assert.True(_fs.Directory.Exists(ReleaseRoot));                  // 外れたファイルの置き場所がある
+
+            var leftFiles = new LeftFiles(_config, _fs);
+            var undoTask = new TransferTask { Action = TransferAction.Restore, Source = ReleaseRoot, Destination = Target, Mode = TransferMode.RestoreReplace };
+            Assert.Equal(1, leftFiles.Delete(leftFiles.Find(new[] { undoTask })));
+
+            Assert.False(_fs.Directory.Exists(ReleaseRoot));
+        }
+
+        [Fact]
+        public void 取り消し済みで_最後の片付けの前に落ちて残ったpathは_もう一度取り消すと消える()
+        {
+            Deploy();
+            Undo();
+            _fs.AddFile(_backup + ".path", new MockFileData(Target));         // 消す前に落ちた
+
+            Undo();
+
+            Assert.False(_fs.File.Exists(_backup + ".path"));
+            Assert.False(_fs.Directory.Exists(ReleaseRoot));
+        }
+
+        [Fact]
         public void 確定_本番から外れたファイルの置き場所には触らない()
         {
             // リリースの後にログが増えてから取り消して（本番から外れたファイルの置き場所 .left ができる）、もう一度配置する

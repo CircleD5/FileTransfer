@@ -39,7 +39,7 @@ namespace UT
         }
 
         /// <summary>
-        /// 名前が suffix で終わるファイルへの書き込み（WriteAllText）を失敗させる。
+        /// 名前が suffix で終わるファイルへの書き込みを失敗させる（直接書くときと、〇〇.tmp から名前を変えて書き上げるとき）。
         /// 印（.done など）を書く直前で落ちたときに、ありえない状態にならないかを確かめる用。
         /// </summary>
         public void FailWritesTo(string suffix) => _file.FailingWriteSuffix = suffix;
@@ -68,6 +68,19 @@ namespace UT
             {
                 if (FailingWriteSuffix != null && path.EndsWith(FailingWriteSuffix)) throw new IOException("書き込みに失敗しました（テスト）。");
                 base.WriteAllText(path, contents);
+            }
+
+            public override void Move(string sourceFileName, string destFileName)
+            {
+                // DurableFile は 〇〇.tmp に書いてから名前を変えるので、名前を変えるところが「書き込み」にあたる
+                if (FailingWriteSuffix != null && destFileName.EndsWith(FailingWriteSuffix)) throw new IOException("書き込みに失敗しました（テスト）。");
+                base.Move(sourceFileName, destFileName);
+            }
+
+            public override void Replace(string sourceFileName, string destinationFileName, string destinationBackupFileName)
+            {
+                if (FailingWriteSuffix != null && destinationFileName.EndsWith(FailingWriteSuffix)) throw new IOException("書き込みに失敗しました（テスト）。");
+                base.Replace(sourceFileName, destinationFileName, destinationBackupFileName);
             }
 
             public CountingFile(IMockFileDataAccessor accessor) : base(accessor) { }

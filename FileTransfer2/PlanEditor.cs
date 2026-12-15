@@ -43,10 +43,15 @@ namespace FileTransfer2
         public event EventHandler StateChanged;
 
         /// <summary>
-        /// 実行が終わったとき（失敗・中止で止まった場合も）。引数は、記録に使う名前（プロファイル名）・実行した計画・各行の結果。
-        /// リリースのタブでは、これを受けて取り消し用の計画を作る。
+        /// 実行する前に呼ぶ（null なら呼ばない）。引数は、記録に使う名前（プロファイル名）と、これから実行する計画。
+        /// false を返したら実行しない。リリースのタブでは、ここで取り消し用の計画を先に作る（作れなければ実行しない）。
         /// </summary>
-        public event Action<string, IList<TransferTask>, List<RowOutcome>> Executed;
+        public Func<string, IList<TransferTask>, bool> BeforeRun { get; set; }
+
+        /// <summary>
+        /// 実行が終わったとき（失敗・中止で止まった場合も）。リリースのタブでは、取り消しの履歴を作り直す。
+        /// </summary>
+        public event Action Executed;
 
         /// <summary>
         /// 部品を作る（中身は Setup で準備する。Visual Studio の画面デザイナーが引数なしで作るため）。
@@ -818,10 +823,14 @@ namespace FileTransfer2
             List<DataGridViewRow> rows = GetTaskRows();
             foreach (DataGridViewRow row in rows) SetStatus(row, _msg.Status.Wait);
             List<TransferTask> tasks = rows.Select(ReadTask).ToList();
+            if (!RaiseBeforeRun(tasks))
+            {
+                foreach (DataGridViewRow row in rows) SetStatus(row, _msg.Status.Unexec);
+                return;
+            }
 
-            var outcomes = new List<RowOutcome>();
-            await _runner.RunAsync(tasks, _kind, 1, (index, status) => SetStatus(rows[index], status), outcomes);
-            RaiseExecuted(tasks, outcomes);
+            await _runner.RunAsync(tasks, _kind, 1, (index, status) => SetStatus(rows[index], status), new List<RowOutcome>());
+            if (Executed != null) Executed();
         }
 
         /// <summary>
@@ -834,21 +843,26 @@ namespace FileTransfer2
 
             CommitGridEdit();
             var tasks = new List<TransferTask> { ReadTask(row) };
-            var outcomes = new List<RowOutcome>();
-            await _runner.RunAsync(tasks, _kind, row.Index + 1, (index, status) => SetStatus(row, status), outcomes);
-            RaiseExecuted(tasks, outcomes);
+            if (!RaiseBeforeRun(tasks))
+            {
+                SetStatus(row, _msg.Status.Unexec);
+                return;
+            }
+
+            await _runner.RunAsync(tasks, _kind, row.Index + 1, (index, status) => SetStatus(row, status), new List<RowOutcome>());
+            if (Executed != null) Executed();
         }
 
         /// <summary>
-        /// 実行が終わったことを知らせる。記録に使う名前は、開いているプロファイル名（開いていなければ「未保存」）。
+        /// 実行する前に BeforeRun を呼ぶ。実行してよければ true。記録に使う名前は、開いているプロファイル名（開いていなければ「未保存」）。
         /// </summary>
-        private void RaiseExecuted(List<TransferTask> tasks, List<RowOutcome> outcomes)
+        private bool RaiseBeforeRun(List<TransferTask> tasks)
         {
-            if (Executed == null) return;
+            if (BeforeRun == null) return true;
 
             string name = _currentProfile;
             if (name == "") name = _msg.Profile.UnsavedProfileName;
-            Executed(name, tasks, outcomes);
+            return BeforeRun(name, tasks);
         }
 
         #endregion

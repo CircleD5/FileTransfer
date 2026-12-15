@@ -50,17 +50,30 @@ namespace UT
             new TransferTask { Action = TransferAction.Copy, Source = src, Destination = @"C:\out\", Mode = TransferMode.FolderAsIs };
 
         [Fact]
-        public async Task 成功した計画はDoneへ_失敗した計画はErrorへ移る()
+        public async Task 成功した計画はDoneへ_失敗した計画はErrorへ移り_自動処理を止めるよう返す()
         {
-            AddPlan("ok.tsv", Copy(@"C:\in\a.txt"));
-            AddPlan("ng.tsv", Copy(@"C:\in\none.txt"));
+            AddPlan("01_ok.tsv", Copy(@"C:\in\a.txt"));
+            AddPlan("02_ng.tsv", Copy(@"C:\in\none.txt"));
 
-            Assert.True(await _autoRunner.RunPendingAsync(() => true));
+            Assert.False(await _autoRunner.RunPendingAsync(() => true));
 
             Assert.True(_fs.File.Exists(@"C:\out\a.txt"));
-            Assert.True(_fs.File.Exists(Path.Combine(_doneDir, "ok.tsv")));
-            Assert.True(_fs.File.Exists(Path.Combine(_errorDir, "ng.tsv")));
+            Assert.True(_fs.File.Exists(Path.Combine(_doneDir, "01_ok.tsv")));
+            Assert.True(_fs.File.Exists(Path.Combine(_errorDir, "02_ng.tsv")));
             Assert.Empty(_fs.Directory.GetFiles(_planDir));
+        }
+
+        [Fact]
+        public async Task 失敗したら_後の計画は実行せずPlanに残す()
+        {
+            AddPlan("01_ng.tsv", Copy(@"C:\in\none.txt"));
+            AddPlan("02_ok.tsv", Copy(@"C:\in\a.txt"));
+
+            Assert.False(await _autoRunner.RunPendingAsync(() => true));
+
+            Assert.True(_fs.File.Exists(Path.Combine(_errorDir, "01_ng.tsv")));
+            Assert.True(_fs.File.Exists(Path.Combine(_planDir, "02_ok.tsv")));   // 入れ直したときに実行される
+            Assert.False(_fs.File.Exists(@"C:\out\a.txt"));
         }
 
         [Fact]
@@ -69,7 +82,7 @@ namespace UT
             _fs.AddDirectory(@"C:\Release\v1.0.0\App");
             AddPlan("release.tsv", new TransferTask { Action = TransferAction.Deploy, Source = @"C:\Release\v1.0.0\App", Destination = @"C:\App", Mode = TransferMode.DeployReplace });
 
-            Assert.True(await _autoRunner.RunPendingAsync(() => true));
+            Assert.False(await _autoRunner.RunPendingAsync(() => true));
 
             Assert.False(_fs.Directory.Exists(@"C:\App"));
             Assert.True(_fs.File.Exists(Path.Combine(_errorDir, "release.tsv")));

@@ -130,7 +130,10 @@ namespace FileTransfer2
         public string SaveError { get; set; }
         public string SaveErrorTitle { get; set; }
         public string RestorePlanSaveError { get; set; }
-        public string ExecutedRestorePlanSaved { get; set; }
+        public string RestorePlanSaved { get; set; }
+        public string RestorePlanUnused { get; set; }
+        public string RestorePlanBroken { get; set; }
+        public string RestorePlanLoadFailed { get; set; }
         public string RestorePlanCompleted { get; set; }
         public string LeftFilesKept { get; set; }      // {0} 件数 {1} 残す先
         public string LeftFilesDeleted { get; set; }   // {0} 件数

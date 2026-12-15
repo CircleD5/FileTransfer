@@ -140,6 +140,17 @@ namespace UT
         }
 
         [Fact]
+        public void 取り消し_pathは消えるが_利用者が決めたバックアップ先のフォルダは空でも残る()
+        {
+            Backup();
+            Restore();
+
+            Assert.False(_fs.File.Exists(Snapshot + ".path"));
+            Assert.True(_fs.Directory.Exists(Root));                         // 親が BackupDir ではない＝利用者のフォルダ
+            Assert.Empty(_fs.Directory.EnumerateFileSystemEntries(Root));
+        }
+
+        [Fact]
         public void 退避_名前が別のフォルダのバックアップとぶつかっている場合_エラーになり何もしない()
         {
             // 同じ名前のバックアップが、別のフォルダ（D:\Other）のものとして記録されている

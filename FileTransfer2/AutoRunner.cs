@@ -51,7 +51,7 @@ namespace FileTransfer2
         /// <item>中止された計画は、最後まで終わっていないので Error へ移す（Plan に残すと、次の機会にまた実行されてしまう）</item>
         /// <item>実行する前に、名前を 〇〇.tsv.running に変える。実行中にアプリが落ちても、*.tsv では拾われないので、次の機会に最初からやり直さない</item>
         /// </list>
-        /// <para>【止めるとき】中止が押されたとき（ほかの計画ファイルも実行しない）、計画ファイルを Plan から移せなかったとき
+        /// <para>【止めるとき】計画が失敗したとき・中止が押されたとき（どちらも Error へ移し、残りの計画ファイルは実行しない）、計画ファイルを Plan から移せなかったとき
         /// （残ったままだと、同じ計画を何度も実行してしまう）、前に落ちた同じ名前の 〇〇.tsv.running が残っているとき（人が中身を確かめるまで待つ）。</para>
         /// </remarks>
         public async Task<bool> RunPendingAsync(Func<bool> keepGoing)
@@ -90,8 +90,9 @@ namespace FileTransfer2
                         break;
                     }
 
-                    if (!MovePlanFile(runningPath, fileName, result == RunResult.Succeeded)) return false;
-                    if (result == RunResult.Stopped) return false;
+                    // 失敗・中止なら、残りの計画は実行しない（名前順に、前の計画が終わっている前提で並べることがあるため。計画の中で、失敗した行の後を実行しないのと同じ）
+                    bool moved = MovePlanFile(runningPath, fileName, result == RunResult.Succeeded);
+                    if (!moved || result != RunResult.Succeeded) return false;
                 }
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)

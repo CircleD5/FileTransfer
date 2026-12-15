@@ -161,11 +161,11 @@ namespace FileTransfer2
             // 2. 元の場所を書いてから（途中で落ちても、移したものの元の場所が分かる）、移す
             _fs.Directory.CreateDirectory(destination);
             foreach (Tuple<string, string> note in notes)
-                _fs.File.WriteAllLines(note.Item1, new[] { msg.Profile.LeftFilesNoteHeader, note.Item2 }, new UTF8Encoding(false));
+                DurableFile.WriteAllLines(_fs, note.Item1, new[] { msg.Profile.LeftFilesNoteHeader, note.Item2 }, new UTF8Encoding(false));
             foreach (Tuple<string, string> move in moves)
             {
                 _fs.Directory.CreateDirectory(_fs.Path.GetDirectoryName(move.Item2));
-                _fs.File.Move(move.Item1, move.Item2); // 移す先は新しいフォルダなので、同じ名前はない（.NET Framework の Move は上書きしない）
+                DurableFile.Move(_fs, move.Item1, move.Item2); // 移す先は新しいフォルダなので、同じ名前はない。別のドライブへは、書き切ってから元を消す
             }
 
             // 3. 空になった置き場所と一覧を消す
@@ -209,6 +209,7 @@ namespace FileTransfer2
         /// <remarks>
         /// <para>読み取り専用のファイルも消せるよう、属性を戻してから消す（権限がないものは消せず、例外になる）。</para>
         /// <para>一覧は置き場所の後に消す（間で落ちても、残るのは中身のない一覧だけで、Find には出てこない）。</para>
+        /// <para>最後に、配置のリリース番号のフォルダが空になっていれば消す（FileTransferEngine.DeleteEmptyReleaseFolder）。</para>
         /// <para>取り消しの途中で落ちて残った、置き場所の作りかけ（〇〇.left_日時.tmp）も消す。
         /// 中身は 〇〇.rolledback_日時 にも丸ごとあり、そちらを残す・消すと決めた時点で要らなくなるため。</para>
         /// </remarks>
@@ -217,10 +218,14 @@ namespace FileTransfer2
             DeleteTree(left.Folder);
             string list = left.Folder + ListSuffix;
             if (_fs.File.Exists(list)) _fs.File.Delete(list);
+            if (_fs.File.Exists(list + DurableFile.TempSuffix)) _fs.File.Delete(list + DurableFile.TempSuffix); // 一覧の書きかけ（書いている途中で落ちた）
 
             string root = _fs.Path.GetDirectoryName(left.Folder);
             string name = FileTransferEngine.SnapshotName(left.Target);
             foreach (string unfinished in _fs.Directory.GetDirectories(root, name + FolderMark + "_*.tmp")) DeleteTree(unfinished);
+
+            // 取り消しで外れたファイルがあると、配置のリリース番号のフォルダは、ここで初めて空になる
+            FileTransferEngine.DeleteEmptyReleaseFolder(_fs, _config, root);
         }
 
         /// <summary>

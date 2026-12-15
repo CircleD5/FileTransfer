@@ -126,6 +126,9 @@
   <ItemGroup>
     <Compile Include="AppConfigTests.cs" />
     <Compile Include="AutoRunnerTests.cs" />
+    <Compile Include="CrashPointTests.cs" />
+    <Compile Include="DurableFileTests.cs" />
+    <Compile Include="PerformanceTests.cs" />
     <Compile Include="SingleInstanceTests.cs" />
     <Compile Include="BackupRestoreTests.cs" />
     <Compile Include="RestorePlanTests.cs" />
@@ -138,6 +141,7 @@
     <Compile Include="E2ETests.cs" />
     <Compile Include="FileTransferEngineTests.cs" />
     <Compile Include="Helpers\AppDriver.cs" />
+    <Compile Include="Helpers\CrashingFileSystem.cs" />
     <Compile Include="Helpers\DiskFullFileSystem.cs" />
     <Compile Include="Helpers\TempConfigFiles.cs" />
     <Compile Include="LeftFilesTests.cs" />

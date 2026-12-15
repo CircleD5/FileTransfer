@@ -69,29 +69,29 @@ namespace UT
         }
 
         [Fact]
-        public void 実行した行から作る場合_戻す元のバックアップがある行だけになる()
+        public void 実行する前に作る場合_今まだバックアップがない行だけが入り_入力エラーの行は入らない()
         {
-            var executed = new List<TransferTask>
+            var tasks = new List<TransferTask>
             {
-                Task(TransferAction.Backup, @"D:\BizAppData", @"D:\ReleaseBackup\v1.2.0"),
-                Task(TransferAction.Deploy, @"C:\Release\v1.2.0\App", @"D:\App"), // バックアップのコピーの途中で止まった（バックアップがない）
+                Task(TransferAction.Backup, @"D:\BizAppData", @"D:\ReleaseBackup\v1.2.0"),  // 前の実行でバックアップ済み（前の計画が持ち主）
+                Task(TransferAction.Deploy, @"C:\Release\v1.2.0\App", @"D:\App"),           // これからバックアップを作る
+                Task(TransferAction.Deploy, @"C:\App", @"D:\App2"),                          // 入力エラー（リリース番号がない）：実行されない
             };
             string dataSnapshot = Path.Combine(@"D:\ReleaseBackup\v1.2.0", FileTransferEngine.SnapshotName(@"D:\BizAppData"));
 
-            var restore = RestorePlan.CreateFromExecuted(executed, _config, path => path == dataSnapshot);
+            var restore = RestorePlan.CreateBeforeRun(tasks, _config, path => path == dataSnapshot);
 
-            // 配置の行は入らない（本番は変わっていないので、取り消すものがない）
             var only = Assert.Single(restore);
-            Assert.Equal(@"D:\BizAppData", only.Destination);
+            Assert.Equal(@"D:\App", only.Destination);
         }
 
         [Fact]
-        public void 実行した行から作る場合_戻すものがなければ作らない()
+        public void 実行する前に作る場合_新しくバックアップを作る行がなければ作らない()
         {
-            var executed = new List<TransferTask> { Task(TransferAction.Backup, @"D:\BizAppData", @"D:\ReleaseBackup\v1.2.0") };
+            var tasks = new List<TransferTask> { Task(TransferAction.Backup, @"D:\BizAppData", @"D:\ReleaseBackup\v1.2.0") };
 
-            Assert.Null(RestorePlan.CreateFromExecuted(executed, _config, path => false));
-            Assert.Null(RestorePlan.CreateFromExecuted(new List<TransferTask> { Task(TransferAction.Copy, @"D:\a.txt", @"D:\out") }, _config, path => true));
+            Assert.Null(RestorePlan.CreateBeforeRun(tasks, _config, path => true));   // もう一度実行しただけ
+            Assert.Null(RestorePlan.CreateBeforeRun(new List<TransferTask> { Task(TransferAction.Copy, @"D:\a.txt", @"D:\out") }, _config, path => false));
         }
 
         [Fact]
@@ -135,6 +135,22 @@ namespace UT
             Assert.True(File.Exists(Path.Combine(dir, "P_20261213000003.tsv"))); // 消すのは呼び出し元
         }
 
+        [Theory]
+        [InlineData("\0\0\0\0\0\0\0\0")]               // 電源が切れて中身が 0 で埋まった
+        [InlineData("Restore\tC:\\a:b:c\tD:\\App\tRestoreReplace\tFalse")] // 中のパスが読めない
+        public void 中身が壊れた計画があっても_止まらず_読み込めない計画として取り消し待ちに残る(string content)
+        {
+            string dir = _config.RestorePlansDir;
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "P_20261213000001.tsv"), content);
+
+            PlanSet plans = RestorePlan.Classify(dir, _config, new LeftFiles(_config, new System.IO.Abstractions.FileSystem()), Directory.Exists);
+
+            Assert.Equal(new[] { "P_20261213000001" }, plans.Pending);         // 消さない（人が確かめる）
+            Assert.Empty(plans.Tasks["P_20261213000001"]);                      // 取り消しには使わない
+            Assert.StartsWith("P_20261213000001.tsv: ", Assert.Single(plans.Errors));
+        }
+
         [Fact]
         public void 取り消し用の計画は_名前の日時で新しい順に並ぶ()
         {
@@ -158,7 +174,7 @@ namespace UT
         [Fact]
         public void 実行した内容から作る取り消し用の保存先_プロファイル名と日時が付く()
         {
-            string path = RestorePlan.PathForExecuted(@"C:\RestorePlans", "Release", new DateTime(2026, 10, 13, 15, 30, 0), new[] { "Old_20261001090000", "手で置いた" });
+            string path = RestorePlan.PathForNewPlan(@"C:\RestorePlans", "Release", new DateTime(2026, 10, 13, 15, 30, 0), new[] { "Old_20261001090000", "手で置いた" });
 
             Assert.Equal(@"C:\RestorePlans\Release_20261013153000.tsv", path);
         }
@@ -169,7 +185,7 @@ namespace UT
         [InlineData("Release_20261013152959", "Another_20261013153000")]
         public void 取り消し用の保存先_今ある計画のいちばん新しいものと同じ秒なら_その1秒後にする(params string[] existing)
         {
-            string path = RestorePlan.PathForExecuted(@"C:\RestorePlans", "Release", new DateTime(2026, 10, 13, 15, 30, 0), existing);
+            string path = RestorePlan.PathForNewPlan(@"C:\RestorePlans", "Release", new DateTime(2026, 10, 13, 15, 30, 0), existing);
 
             Assert.Equal(@"C:\RestorePlans\Release_20261013153001.tsv", path);
         }
@@ -179,7 +195,7 @@ namespace UT
         {
             var existing = new[] { "Another_20261013160000", "Release_20261013153000" };
 
-            string path = RestorePlan.PathForExecuted(@"C:\RestorePlans", "Release", new DateTime(2026, 10, 13, 15, 0, 0), existing); // 1時間戻った
+            string path = RestorePlan.PathForNewPlan(@"C:\RestorePlans", "Release", new DateTime(2026, 10, 13, 15, 0, 0), existing); // 1時間戻った
 
             Assert.Equal(@"C:\RestorePlans\Release_20261013160001.tsv", path);
             string name = Path.GetFileNameWithoutExtension(path);

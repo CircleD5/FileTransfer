@@ -145,7 +145,8 @@ namespace FileTransfer2
         // 名前の長さが対象フォルダのパスの長さに関係なく一定なので、深いフォルダでもパスが長くなりすぎない。
         //
         //   バックアップ先\3f9c2e1b7d04\               … バックアップ（リリース前の状態）。一度作ったら上書きしない。取り消すと片付ける
-        //   バックアップ先\3f9c2e1b7d04.path           … どのフォルダのバックアップか（元のパス。人が見るためと、名前がぶつかっていないかの確認用）
+        //   バックアップ先\3f9c2e1b7d04.path           … どのフォルダのバックアップか（元のパス。人が見るためと、名前がぶつかっていないかの確認用）。
+        //                                               確定の後は残す（残る .done が、どの本番のものかを確かめるため）。取り消すと消す
         //   バックアップ先\3f9c2e1b7d04.done           … 配置の適用済みの印
         //   バックアップ先\3f9c2e1b7d04.deleting\      … 取り消しで役目を終えたバックアップ（片付けの途中。次に触ったときに消す）
         //   バックアップ先\3f9c2e1b7d04.release        … 配置で置いた新しい版のフォルダ（取り消すときに、新しい版のファイルを見分けるため）
@@ -153,13 +154,16 @@ namespace FileTransfer2
         //   バックアップ先\3f9c2e1b7d04.left_日時\     … 取り消しで本番から外れたファイルと一覧 .txt（残すか消すかを決めるまで。LeftFiles）
         //   バックアップ先\3f9c2e1b7d04.lock           … 実行中だけある「使用中」の印（同じバックアップを同時に触らないため。閉じると消える）
         //
+        // 取り消すと、この本番のものは何も残らない（外れたファイルは、残すか消すかを決めたときに片付く）。
+        // 配置のリリース番号のフォルダ（BackupDir\リリース番号）も、空になったら消す（DeleteEmptyReleaseFolder）。
+        //
         // 本番に手を付けるのは、必ずバックアップ（取り消しなら .rolledback）を作り終えてから。
         // どこで止まってもバックアップはそろっているので、原因を取り除いて再実行すれば、正しい状態にできる。
         // 触らない場所（forbidden_paths.txt）とリンクのフォルダは、3つとも、バックアップにも入れず、消しも置きもしない。
         //
         // 状態は3つだけ：A まだ（バックアップなし）・B バックアップだけ・C 配置済み（バックアップ＋適用済み）。
         // 取り消すと A に戻る（リリースの Ctrl+Z）ので、もう一度リリースすると、その時点の本番からバックアップを取り直す。
-        // 状態と操作の関係は docs\design.md の「状態機械」を参照。
+        // 状態と操作の関係は docs\design.md の3章「状態」を参照。
 
         /// <summary>
         /// 配置：本番フォルダをバックアップしてから、新しい版で入れ替える。適用済みで何もしなかったら false。
@@ -244,7 +248,7 @@ namespace FileTransfer2
                 };
 
                 // 取り消すときに、新しい版のファイル（このリリースで置いたもの）を「本番から外れたファイル」と数えないよう、どこから置いたかを書いておく
-                _fs.File.WriteAllText(backupDir + ReleaseMarkSuffix, srcPath, new UTF8Encoding(false));
+                DurableFile.WriteAllText(_fs, backupDir + ReleaseMarkSuffix, srcPath, new UTF8Encoding(false));
 
                 if (_fs.Directory.Exists(destPath))
                 {
@@ -259,7 +263,7 @@ namespace FileTransfer2
                 //   履歴の後で落ちても、履歴が抜けることはない（再実行で同じ行が2回書かれることはある）
                 string record = $"{_rowTime:yyyy/MM/dd HH:mm:ss}\t{releaseId}\t{srcPath}\t{destPath}\t{Environment.UserName}@{Environment.MachineName}";
                 AppendDeployHistory(record);
-                _fs.File.WriteAllText(doneMark, record);
+                DurableFile.WriteAllText(_fs, doneMark, record, new UTF8Encoding(false));
                 return true;
             }
         }
@@ -314,7 +318,7 @@ namespace FileTransfer2
         /// </list>
         /// </remarks>
         /// <param name="backupRoot">バックアップ先のフォルダ（バックアップの転送先、または配置なら BackupDir\リリース番号）</param>
-        private bool Restore(string backupRoot, string targetPath)
+        private bool RestoreSnapshot(string backupRoot, string targetPath)
         {
             // 戻す先の中にバックアップ先があると、今の状態をコピーするときにバックアップ先ごと動いてしまうため止める
             if (IsSamePath(backupRoot, targetPath) || IsInside(backupRoot, targetPath))
@@ -326,9 +330,10 @@ namespace FileTransfer2
             {
                 FinishDeleting(snapshot);
 
-                // 1. バックアップがない：取り消し済み（6 の確定点を過ぎている）
+                // 1. バックアップがない：取り消し済み（6 の確定点を過ぎている）。前回が最後の片付けの前に落ちていたら、ここで片付ける
                 if (!_fs.Directory.Exists(snapshot))
                 {
+                    TidyMarks(snapshot);
                     _logger(Messages.Format(_msg.Transfer.RestoreAlreadyDone, _lineNo, targetPath));
                     return false;
                 }
@@ -368,9 +373,47 @@ namespace FileTransfer2
 
                 // 8. 取り消しで本番から外れたファイル
                 if (rolledBack != null) LeaveOrTidyRolledBack(snapshot, rolledBack, targetPath, releasePath, isHandled);
-                DeleteFileIfExists(snapshot + ReleaseMarkSuffix);
+                TidyMarks(snapshot);
                 return true;
             }
+        }
+
+        /// <summary>
+        /// 取り消し（RestoreSnapshot）をしてから、空になった配置のリリース番号のフォルダを消す。取り消し済みで何もしなかったら false。
+        /// </summary>
+        /// <remarks>使用中の印（〇〇.lock）はフォルダの中にあり、閉じるまで空にならないので、閉じた後のここで消す。</remarks>
+        private bool Restore(string backupRoot, string targetPath)
+        {
+            bool restored = RestoreSnapshot(backupRoot, targetPath);
+            DeleteEmptyReleaseFolder(_fs, _config, backupRoot);
+            return restored;
+        }
+
+        /// <summary>
+        /// 取り消し・確定の最後に、もう要らない印と書きかけを片付ける（前回がその手前で落ちていても、ここで片付く）。
+        /// </summary>
+        /// <remarks>
+        /// <list type="bullet">
+        /// <item>書きかけの印（〇〇.path.tmp など。DurableFile の途中で落ちた）：いつでも消す</item>
+        /// <item>バックアップがなくなったら（状態 A・D）：〇〇.release（配置の取り消しにだけ使う）と、作りかけのバックアップ（〇〇.tmp）を消す</item>
+        /// <item>適用済みの印もなければ（状態 A）：〇〇.path も消す。この本番のものは何も残らない。
+        /// 確定済み（状態 D）では .path を残す（理由は CheckAndRecordSource）</item>
+        /// </list>
+        /// </remarks>
+        private void TidyMarks(string snapshot)
+        {
+            foreach (string mark in new[] { SourcePathSuffix, DoneMarkSuffix, ReleaseMarkSuffix })
+                DeleteFileIfExists(snapshot + mark + DurableFile.TempSuffix);
+            if (_fs.Directory.Exists(snapshot)) return;
+
+            DeleteFileIfExists(snapshot + ReleaseMarkSuffix);
+            string unfinished = snapshot + DurableFile.TempSuffix;
+            if (_fs.Directory.Exists(unfinished))
+            {
+                DeleteContents(unfinished, relative => true);
+                _fs.Directory.Delete(unfinished, recursive: false);
+            }
+            if (!_fs.File.Exists(snapshot + DoneMarkSuffix)) DeleteFileIfExists(snapshot + SourcePathSuffix);
         }
 
         /// <summary>
@@ -442,13 +485,14 @@ namespace FileTransfer2
                 string to = _fs.Path.Combine(tmp, relative);
                 _fs.Directory.CreateDirectory(_fs.Path.GetDirectoryName(to));
                 _fs.File.Copy(_fs.Path.Combine(rolledBack, relative), to, overwrite: true);
+                DurableFile.Flush(_fs, to); // 5 で rolledBack を消すと、これが唯一のコピーになる
             }
             // 3. 名前を変えて確定する
             _fs.Directory.Move(tmp, left);
             // 4. 一覧
             var listLines = new List<string> { LeftFiles.TargetMark + "\t" + targetPath };
             listLines.AddRange(lines);
-            _fs.File.WriteAllLines(left + LeftFiles.ListSuffix, listLines, new UTF8Encoding(false));
+            DurableFile.WriteAllLines(_fs, left + LeftFiles.ListSuffix, listLines, new UTF8Encoding(false));
             // 5. 本番を丸ごとコピーしたものは、もう要らない
             _fs.Directory.Move(rolledBack, rolledBack + DeletingSuffix);
             FinishDeleting(snapshot);
@@ -521,6 +565,7 @@ namespace FileTransfer2
                 FinishDeleting(snapshot);
                 if (!_fs.Directory.Exists(snapshot))
                 {
+                    TidyMarks(snapshot);
                     _logger(Messages.Format(_msg.Transfer.FinalizeNothing, _lineNo, targetPath));
                     return false;
                 }
@@ -529,7 +574,7 @@ namespace FileTransfer2
                 _fs.Directory.Move(snapshot, snapshot + DeletingSuffix);
                 _logger(Messages.Format(_msg.Transfer.FinalizeDeleted, _lineNo, snapshot));
                 FinishDeleting(snapshot);
-                DeleteFileIfExists(snapshot + ReleaseMarkSuffix);
+                TidyMarks(snapshot);
                 return true;
             }
         }
@@ -582,6 +627,31 @@ namespace FileTransfer2
         }
 
         /// <summary>
+        /// 配置のリリース番号のフォルダ（BackupDir\リリース番号）が空なら消す。取り消しの後と、外れたファイルを片付けた後に呼ぶ。
+        /// </summary>
+        /// <remarks>
+        /// <list type="bullet">
+        /// <item>アプリが作ったフォルダ（親が BackupDir）だけ。「バックアップ」の行の転送先は利用者が決めたフォルダなので、空でも消さない</item>
+        /// <item>中身ごとではなく、空のフォルダだけを消す。調べた後にほかの実行が中に作っても、Windows が消すのを断るので、ほかのものは消えない（そのときは残す）</item>
+        /// <item>ほかの PC の配置が「フォルダを作った直後、使用中の印を作る前」なら、あちらが本番に触る前にエラーで止まる。もう一度実行すれば通る</item>
+        /// </list>
+        /// </remarks>
+        public static void DeleteEmptyReleaseFolder(IFileSystem fs, AppConfig config, string backupRoot)
+        {
+            string parent = fs.Path.GetDirectoryName(backupRoot.TrimEnd('\\'));
+            if (parent == null || !IsSamePath(parent, ToFullPath(config.BackupDir, config))) return;
+            if (!fs.Directory.Exists(backupRoot) || fs.Directory.EnumerateFileSystemEntries(backupRoot).Any()) return;
+            try
+            {
+                fs.Directory.Delete(backupRoot, recursive: false);
+            }
+            catch (IOException)
+            {
+                // 調べた後に、ほかの実行が中に作った。空ではないので残す
+            }
+        }
+
+        /// <summary>
         /// バックアップ先のフォルダの中で、対象フォルダのバックアップを置く場所。
         /// </summary>
         private string SnapshotPath(string backupRoot, string targetPath)
@@ -625,12 +695,17 @@ namespace FileTransfer2
         /// バックアップの隣に「〇〇.path」を書き、どのフォルダのバックアップかを残す。
         /// すでにあって別のフォルダが書かれていたら、名前がぶつかっているので止める（別のフォルダのバックアップで上書き・取り消しないため）。
         /// </summary>
+        /// <remarks>
+        /// <para>【いつ消すか】.done もバックアップもない（状態 A）ときだけ消す（取り消しの最後。TidyMarks）。
+        /// 確定の後は .done だけが残る（状態 D）ので、.path は残す。消すと、同じ名前になった別の本番に同じリリースを配置したとき、
+        /// ぶつかりに気づかず、他人の .done を見て「適用済み」と何もしないで終わってしまう（配置で .done より先にここを確かめるのはこのため）。</para>
+        /// </remarks>
         private void CheckAndRecordSource(string snapshot, string targetPath)
         {
             string pathFile = snapshot + SourcePathSuffix;
             if (!_fs.File.Exists(pathFile))
             {
-                _fs.File.WriteAllText(pathFile, targetPath);
+                DurableFile.WriteAllText(_fs, pathFile, targetPath, new UTF8Encoding(false));
                 return;
             }
 
@@ -791,6 +866,11 @@ namespace FileTransfer2
         /// <summary>
         /// from の中身のうち、include が true のもの（相対パスで判断する）を、to へコピーする（同じ名前のファイルは上書き）。
         /// </summary>
+        /// <remarks>
+        /// 配置・バックアップ・取り消しだけで使う。コピーしたファイルは1つずつディスクまで書き切る（DurableFile。K5）。
+        /// コピーの後には、必ず「元を消す」か「確定の印を書く」が続くため（バックアップ・取り消す直前の状態は唯一のコピーになり、
+        /// 置いた新しい版・戻した旧版は、印やバックアップの片付けがその中身を保証する）。
+        /// </remarks>
         private void CopyFolder(string from, string to, Func<string, bool> include)
         {
             _fs.Directory.CreateDirectory(to);
@@ -808,6 +888,7 @@ namespace FileTransfer2
                 // 含めないフォルダの中に、含めるものがある場合に備えて、親フォルダを作っておく
                 _fs.Directory.CreateDirectory(_fs.Path.GetDirectoryName(destFile));
                 _fs.File.Copy(file, destFile, overwrite: true);
+                DurableFile.Flush(_fs, destFile);
             }
         }
 
@@ -951,7 +1032,7 @@ namespace FileTransfer2
             else
             {
                 if (_fs.File.Exists(to)) _fs.File.Delete(to);
-                _fs.File.Move(from, to);
+                DurableFile.Move(_fs, from, to); // 別のドライブへは、書き切ってから元を消す（F1）
             }
         }
 

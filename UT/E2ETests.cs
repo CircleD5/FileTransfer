@@ -145,7 +145,7 @@ namespace UT
             Assert.Equal("new", File.ReadAllText(Path.Combine(target, "App.exe")));
             string restoreFile = Assert.Single(RestorePlanFiles());
             Assert.StartsWith("Release_", Path.GetFileName(restoreFile));
-            Assert.Contains(Messages.Format(_app.Msg.Profile.ExecutedRestorePlanSaved, Path.GetFileName(restoreFile)), _app.Log);
+            Assert.Contains(Messages.Format(_app.Msg.Profile.RestorePlanSaved, Path.GetFileName(restoreFile)), _app.Log);
             File.WriteAllText(Path.Combine(data, "data.txt"), "リリース後");
 
             // 実行した後で、プロファイルを誤って編集して保存してしまった

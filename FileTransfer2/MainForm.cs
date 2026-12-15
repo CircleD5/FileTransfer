@@ -64,7 +64,8 @@ namespace FileTransfer2
             chkAutoRun.CheckedChanged += chkAutoRun_CheckedChanged;
             editorFileOperation.StateChanged += editor_StateChanged;
             editorRelease.StateChanged += editor_StateChanged;
-            editorRelease.Executed += SaveExecutedRestorePlan;
+            editorRelease.BeforeRun = SaveRestorePlanBeforeRun;
+            editorRelease.Executed += OnReleaseExecuted;
             tabMain.SelectedIndexChanged += editor_StateChanged;
             btnRestore.Click += btnRestore_Click;
             btnFinalize.Click += btnFinalize_Click;
@@ -246,42 +247,65 @@ namespace FileTransfer2
 
         #region 取り消す（取り消し用の計画）
 
+        /// <summary>今の実行の前に作った取り消し用の計画のパスと行（作らなかったら null）。実行が終わったときに、使わなかったかを見る</summary>
+        private string _newPlanPath;
+        private List<TransferTask> _newPlanTasks;
+
         /// <summary>
-        /// リリースを実行したら、実際に実行した行から取り消し用の計画を作る（RestorePlansDir\プロファイル名_日時.tsv。上書きしない）。
-        /// 一覧から・個別実行のどちらで実行しても作る。実行した後でプロファイルを編集しても、実行した内容を戻せるように。
-        /// 作らないとき：何も変えなかった（全部「変更なし」、入力エラーで止まった）。
+        /// リリースを実行する前に、これから実行する行から取り消し用の計画を作る（RestorePlansDir\プロファイル名_日時.tsv。上書きしない）。
+        /// 保存できなかったら、本番に触る前に止める（false を返す）。
         /// </summary>
+        /// <remarks>
+        /// <para>先に作るのは、どこで落ちても取り消せるようにするため（design.md 2-1 の K4「先に記録する」。入れる行は RestorePlan.CreateBeforeRun）。</para>
+        /// <para>一覧から・個別実行のどちらでも作る。実行した後でプロファイルを編集しても、実行した内容を戻せる。</para>
+        /// </remarks>
         /// <param name="baseName">取り消し用の計画の名前の元（プロファイル名）</param>
-        /// <param name="outcomes">実行した行の結果（tasks の先頭から、実行した行の数だけ）</param>
-        private void SaveExecutedRestorePlan(string baseName, IList<TransferTask> tasks, List<RowOutcome> outcomes)
+        private bool SaveRestorePlanBeforeRun(string baseName, IList<TransferTask> tasks)
         {
-            // 何も変えなかった実行なら、戻すものはない（同じ計画をもう一度実行しただけ、など）
-            if (!outcomes.Any(outcome => outcome == RowOutcome.Changed || outcome == RowOutcome.Failed)) return;
-
-            // 戻すもの：実行した行。「変更なし」の行も含める（前の実行で変えたものも、この1つの取り消し用でまとめて戻せるように）
-            var executed = new List<TransferTask>();
-            for (int i = 0; i < outcomes.Count; i++)
-            {
-                if (outcomes[i] != RowOutcome.InputError) executed.Add(tasks[i]);
-            }
-
-            List<TransferTask> restoreTasks = RestorePlan.CreateFromExecuted(executed, _config, Directory.Exists);
-            if (restoreTasks == null) return;
+            _newPlanPath = null;
+            _newPlanTasks = RestorePlan.CreateBeforeRun(tasks, _config, Directory.Exists);
+            if (_newPlanTasks == null) return true; // 新しくバックアップを作る行がない（もう一度実行しただけ、など）
 
             string restorePlansDir = _config.GetFullPath(_config.RestorePlansDir);
             string restorePath;
             try
             {
                 IEnumerable<string> existing = Directory.GetFiles(restorePlansDir, "*.tsv").Select(Path.GetFileNameWithoutExtension);
-                restorePath = RestorePlan.PathForExecuted(restorePlansDir, baseName, DateTime.Now, existing);
-                TaskFile.Save(restorePath, restoreTasks);
+                restorePath = RestorePlan.PathForNewPlan(restorePlansDir, baseName, DateTime.Now, existing);
+                TaskFile.Save(restorePath, _newPlanTasks);
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
-                WriteLog(Messages.Format(_msg.Profile.RestorePlanSaveError, ex.Message));
-                return;
+                string message = Messages.Format(_msg.Profile.RestorePlanSaveError, ex.Message);
+                WriteLog(message);
+                MessageBox.Show(message, _msg.Profile.SaveErrorTitle, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return false;
             }
-            WriteLog(Messages.Format(_msg.Profile.ExecutedRestorePlanSaved, Path.GetFileName(restorePath)));
+            _newPlanPath = restorePath;
+            WriteLog(Messages.Format(_msg.Profile.RestorePlanSaved, Path.GetFileName(restorePath)));
+            return true;
+        }
+
+        /// <summary>
+        /// リリースの実行が終わったら、先に作った計画が使われなかった（バックアップを1つも作らなかった）なら消し、取り消しの履歴を作り直す。
+        /// </summary>
+        /// <remarks>消せなくても、履歴を作り直すときに「完了した計画」として消える（何も指していないため）。</remarks>
+        private void OnReleaseExecuted()
+        {
+            if (_newPlanPath != null && !RestorePlan.HasAnythingToUndo(_newPlanTasks, _config, Directory.Exists))
+            {
+                try
+                {
+                    File.Delete(_newPlanPath);
+                    WriteLog(Messages.Format(_msg.Profile.RestorePlanUnused, Path.GetFileNameWithoutExtension(_newPlanPath)));
+                }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                {
+                    WriteLog(Messages.Format(_msg.Profile.RestorePlanMoveError, ex.Message));
+                }
+            }
+            _newPlanPath = null;
+            _newPlanTasks = null;
             RefreshRestoreHistory();
         }
 
@@ -296,7 +320,7 @@ namespace FileTransfer2
         private void RefreshRestoreHistory()
         {
             PlanSet plans = RestorePlan.Classify(_config.GetFullPath(_config.RestorePlansDir), _config, _leftFiles, Directory.Exists);
-            foreach (string error in plans.Errors) WriteLog(Messages.Format(_msg.Profile.LoadFailed, error));
+            foreach (string error in plans.Errors) WriteLog(Messages.Format(_msg.Profile.RestorePlanLoadFailed, error));
             foreach (string path in plans.Completed) DeleteCompletedPlan(path);
 
             _pendingPlans = plans.Pending;

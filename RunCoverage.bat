@@ -40,7 +40,7 @@ rem                       Properties（Resources。このアプリでは使っ�
 rem   -mergebyhash      : UI テストで別に起動したアプリも、同じプログラムとして合算する
 rem   -returntargetcode : テストが失敗したら、このスクリプトも失敗として止める
 echo [2/3] テストの実行とカバレッジの計測中...（UI テストのため、アプリの画面が何度か開きます）
-"%OPENCOVER%" -register:user -target:"%XUNIT%" -targetargs:"UT\bin\Debug\UT.dll -noshadow" -filter:"+[FileTransfer2*]* -[UT*]* -[FileTransfer2*]FileTransfer2.Properties.*" -mergebyhash -returntargetcode -output:coverage.xml
+"%OPENCOVER%" -register:user -target:"%XUNIT%" -targetargs:"UT\bin\Debug\UT.dll -noshadow -notrait Category=Performance" -filter:"+[FileTransfer2*]* -[UT*]* -[FileTransfer2*]FileTransfer2.Properties.*" -mergebyhash -returntargetcode -output:coverage.xml
 if errorlevel 1 (
     echo テストが失敗したか、計測できませんでした。上の出力を確認してください。
     exit /b 1

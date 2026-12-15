@@ -53,36 +53,56 @@ namespace FileTransfer2
         }
 
         /// <summary>
-        /// 実際に実行した行から、取り消し用の計画を作る（実行した後でプロファイルを編集しても、実行した内容を戻せるように）。
-        /// 戻す元のバックアップがない行は入れない（バックアップのコピーの途中で止まった行など。本番は変わっていないので戻す必要がなく、
-        /// 入れておくと、取り消しのときにその行のエラーで止まって、ほかの行を戻せなくなるため）。
-        /// 作れない（バックアップ・配置以外の行がある、戻すものがない）ときは null。
+        /// 実行する前に、これから実行する行から、取り消し用の計画を作る（design.md 2-1 の K4「先に記録する」）。
+        /// 作らない（新しくバックアップを作る行がない、バックアップ・配置以外の行がある）ときは null。
         /// </summary>
-        /// <param name="executedTasks">実行した行（入力エラーで実行しなかった行と、未実行の行は含めない）</param>
+        /// <remarks>
+        /// <para>【入れる行】入力エラーのない行のうち、今まだバックアップがない行だけ（この実行がバックアップを作る行）。</para>
+        /// <list type="bullet">
+        /// <item>入力エラーの行と、戻し方が決まらない行（リリース番号がない、パスが読めない）は、実行しても何も変えずに失敗するので入れない</item>
+        /// <item>すでにバックアップがある行（前の実行で配置した・バックアップした）は、そのバックアップを作った前の計画が持ち主。
+        /// 新しい計画にも入れると、いちばん新しい計画として先に取り消され、間に挟まった別のリリースより先に戻ってしまう（順番が狂う）</item>
+        /// <item>入れた行が、実行の途中で止まって何もしなかったとしても、取り消しはバックアップがない行では何もしないので、害はない</item>
+        /// </list>
+        /// <para>【理由】実行した後で作ると、実行と保存の間で落ちたとき、本番は変わったのに取り消し用の計画がない、が起こる。
+        /// もう一度実行しても「変更なし」になり、作り直せない。先に作れば、どこで落ちても取り消せる。</para>
+        /// </remarks>
         /// <param name="directoryExists">フォルダがあるか（テストでは偽物に差し替える）</param>
-        public static List<TransferTask> CreateFromExecuted(IList<TransferTask> executedTasks, AppConfig config, Func<string, bool> directoryExists)
+        public static List<TransferTask> CreateBeforeRun(IList<TransferTask> tasks, AppConfig config, Func<string, bool> directoryExists)
         {
-            List<TransferTask> restoreTasks = Create(executedTasks, config);
-            if (restoreTasks == null) return null;
-
-            List<TransferTask> withBackup = restoreTasks.Where(task => directoryExists(SnapshotOf(task, config))).ToList();
-            if (withBackup.Count == 0) return null;
-            return withBackup;
+            var result = new List<TransferTask>();
+            // 後の行から順に戻す（Create と同じ）
+            foreach (TransferTask task in Enumerable.Reverse(tasks))
+            {
+                if (task.Validate(config, PlanKind.Release) != null) continue;
+                try
+                {
+                    List<TransferTask> restore = Create(new[] { task }, config);
+                    if (restore == null) continue;
+                    if (!directoryExists(SnapshotOf(restore[0], config))) result.Add(restore[0]);
+                }
+                catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+                {
+                    // パスとして読めない：その行は実行しても失敗するだけで、何も変えない
+                }
+            }
+            if (result.Count == 0) return null;
+            return result;
         }
 
         /// <summary>
-        /// 実行した内容から作る取り消し用の計画の保存先（例：プロファイル Release → RestorePlansDir\Release_20261013153000.tsv）。
+        /// 実行する前に作る取り消し用の計画の保存先（例：プロファイル Release → RestorePlansDir\Release_20261013153000.tsv）。
         /// 実行するたびに別のファイルにする（前の実行の取り消し用を上書きしない）。
         /// </summary>
         /// <remarks>
         /// <para>【順番はアプリが振る】名前の日時は、今ある計画（existingPlanNames。プロファイルは問わない）のいちばん新しいものより、必ず後にする。
-        /// 同じ秒に終わったときや、PC の時計を戻したときは、いちばん新しいものの1秒後にする（design.md 1-1 の K3）。</para>
+        /// 同じ秒に終わったときや、PC の時計を戻したときは、いちばん新しいものの1秒後にする（design.md 2-1 の K3）。</para>
         /// <para>【理由】取り消しは、名前の日時で新しい順に並べ、いちばん上から実行する（NewestFirst）。
         /// 時計の日時をそのまま使うと、別のプロファイルが同じ秒に終わったときは並びがプロファイル名の順になり、時計を戻したときは逆になる。</para>
-        /// <para>そのため、名前の日時は実際に終わった時刻と少しずれることがある。実際の時刻はログに残る。</para>
+        /// <para>そのため、名前の日時は実際に実行を始めた時刻と少しずれることがある。実際の時刻はログに残る。</para>
         /// </remarks>
         /// <param name="existingPlanNames">今ある取り消し用の計画の名前（拡張子なし）</param>
-        public static string PathForExecuted(string restorePlansDir, string profileName, DateTime now, IEnumerable<string> existingPlanNames)
+        public static string PathForNewPlan(string restorePlansDir, string profileName, DateTime now, IEnumerable<string> existingPlanNames)
         {
             const string format = "yyyyMMddHHmmss";
             string stamp = now.ToString(format);
@@ -163,7 +183,8 @@ namespace FileTransfer2
         /// </summary>
         /// <remarks>
         /// <list type="bullet">
-        /// <item>取り消すものが残っている計画：Pending（新しい順）。読み込めない計画も、消さずにここに入れる（理由は Errors）</item>
+        /// <item>取り消すものが残っている計画：Pending（新しい順）。読み込めない計画（ファイルが開けない、中のパスが読めない）も、
+        /// 消さずにここに入れる（理由は Errors）。壊れた計画があっても、起動と履歴づくりは止めない</item>
         /// <item>取り消すものは残っていないが、本番から外れたファイルの扱いを決めていない計画：LeftTasks に行を入れる（答える前にアプリが落ちた）</item>
         /// <item>何も残っていない計画（取り消し・確定が終わり、外れたファイルの扱いも決まった）：Completed</item>
         /// </list>
@@ -176,24 +197,33 @@ namespace FileTransfer2
             {
                 string name = Path.GetFileNameWithoutExtension(path);
                 List<TransferTask> tasks;
+                bool hasAnythingToUndo;
+                bool hasLeftFiles;
                 try
                 {
                     tasks = TaskFile.Load(path);
+                    // アプリが作る計画は、1行以上あり、全部が正しい取り消しの行。そうでなければ中身が壊れている（0 で埋まった、など）。
+                    // 完了として消すと、指していたバックアップを取り消す手がかりがなくなるので、読み込めない計画として残す
+                    if (tasks.Count == 0 || tasks.Any(task => task.Validate(config, PlanKind.Restore) != null))
+                        throw new InvalidDataException(config.Msg.Profile.RestorePlanBroken);
+                    hasAnythingToUndo = HasAnythingToUndo(tasks, config, directoryExists);
+                    hasLeftFiles = !hasAnythingToUndo && leftFiles.Find(tasks).Count > 0;
                 }
-                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException || ex is InvalidDataException)
                 {
-                    set.Errors.Add(ex.Message);
+                    // ArgumentException・NotSupportedException：中のパスが読めない（中身が壊れている）。PathTooLongException は IOException の仲間
+                    set.Errors.Add(Path.GetFileName(path) + ": " + ex.Message);
                     set.Tasks[name] = new List<TransferTask>();
                     pending.Add(name);
                     continue;
                 }
 
-                if (HasAnythingToUndo(tasks, config, directoryExists))
+                if (hasAnythingToUndo)
                 {
                     set.Tasks[name] = tasks;
                     pending.Add(name);
                 }
-                else if (leftFiles.Find(tasks).Count > 0) set.LeftTasks.AddRange(tasks);
+                else if (hasLeftFiles) set.LeftTasks.AddRange(tasks);
                 else set.Completed.Add(path);
             }
             set.Pending = NewestFirst(pending);
